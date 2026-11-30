@@ -55,11 +55,11 @@ class ReplayScanTests(unittest.TestCase):
                   "#EXT-X-STREAM-INF:RESOLUTION=1280x720,BANDWIDTH=1550000", "sd.m3u8"]
         media = ["#EXTM3U", "#EXTINF:1.999,", "1.mp4", "#EXTINF:2.000,", "2.mp4", "#EXT-X-ENDLIST"]
         root = "https://customer-example.cloudflarestream.com/video/"
-        with patch("scan.playlist", side_effect=[master, media]):
+        with patch("scan.playlist", side_effect=[(root + "master.m3u8", master), (root + "sd.m3u8", media)]):
             url, duration = media_source(root + "master.m3u8")
             self.assertEqual(url, root + "sd.m3u8")
             self.assertAlmostEqual(duration, 3.999)
-        with patch("scan.playlist", return_value=media[:-1]), self.assertRaises(RuntimeError):
+        with patch("scan.playlist", return_value=(root + "processing.m3u8", media[:-1])), self.assertRaises(RuntimeError):
             media_source(root + "processing.m3u8")
 
     def test_wrong_correction_is_rejected(self):
