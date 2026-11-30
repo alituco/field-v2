@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from http.client import HTTPException
 from io import BytesIO
 import itertools
 import json
@@ -12,12 +13,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urljoin, urlsplit
-from urllib.request import Request, urlopen
+import time
+from urllib.parse import urljoin
 import uuid
 
 import numpy as np
 from PIL import Image, ImageOps
+
+from replay_media import IncompleteReplay, cached_media, open_media, validate_url
 
 
 # The OBS scoreboard CSS positions its two scores relative to the video width.
@@ -25,10 +28,6 @@ from PIL import Image, ImageOps
 WIDTH, HEIGHT = 340, 110
 MAX_SECONDS = 3 * 3600
 SIDE = {"WHITE": 0, "BLACK": 1, "HOME": 0, "AWAY": 1}
-
-
-class IncompleteReplay(RuntimeError):
-    """The source could not be reliably decoded; the worker should retry later."""
 
 
 class Unmatched(ValueError):
@@ -181,26 +180,27 @@ def align(scores, changes):
 
 
 def playlist(url):
-    parsed = urlsplit(url)
-    host = parsed.hostname or ""
-    cloudflare = host == "videodelivery.net" or host.endswith((".cloudflarestream.com", ".videodelivery.net"))
-    if parsed.scheme != "https" or not cloudflare:
-        raise ValueError("Expected a Cloudflare playback URL")
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://fieldrush.gg/"})
     # A three-hour replay can contain 5,400 long signed segment URLs.
     limit = 16 * 1024 * 1024
-    with urlopen(request, timeout=20) as response:
-        body = response.read(limit + 1)
+    try:
+        with open_media(url) as response:
+            final_url = validate_url(response.geturl())
+            body = response.read(limit + 1)
+            length = response.headers.get("Content-Length")
+            if response.status != 200 or (length is not None and len(body) != int(length)):
+                raise IncompleteReplay("Incomplete replay playlist")
+    except (HTTPException, OSError):
+        raise IncompleteReplay("Replay playlist download failed") from None
     if len(body) > limit:
         raise IncompleteReplay("Unexpectedly large replay playlist")
     lines = body.decode("utf-8-sig").splitlines()
     if not lines or lines[0] != "#EXTM3U":
         raise IncompleteReplay("Invalid replay playlist")
-    return lines
+    return final_url, lines
 
 
-def media_source(url):
-    lines = playlist(url)
+def media_source(url, directory=None):
+    url, lines = playlist(url)
     variants = []
     for line, following in zip(lines, lines[1:]):
         if line.startswith("#EXT-X-STREAM-INF:"):
@@ -212,7 +212,7 @@ def media_source(url):
         # One 720p rendition preserves the scoreboard at its calibrated size.
         # Passing the whole master to libavformat can open unused audio/video tracks.
         _, _, url = min(variants)
-        lines = playlist(url)
+        url, lines = playlist(url)
     if "#EXT-X-ENDLIST" not in lines:
         raise IncompleteReplay("Replay playlist is not finalized")
     duration = sum(float(line[8:].split(",")[0]) for line in lines if line.startswith("#EXTINF:"))
@@ -220,7 +220,7 @@ def media_source(url):
         raise IncompleteReplay("Replay duration is unavailable")
     if duration > MAX_SECONDS:
         raise Unmatched("Replay exceeds supported match duration")
-    return url, duration
+    return (cached_media(url, lines, directory) if directory is not None else url), duration
 
 
 def check_decoded_duration(frame_count, duration):
@@ -230,12 +230,18 @@ def check_decoded_duration(frame_count, duration):
 
 
 def decode_scores(url):
-    url, duration = media_source(url)
+    with tempfile.TemporaryDirectory(prefix="replay-media-") as directory:
+        source, duration = media_source(url, Path(directory))
+        return decode_local_scores(source, duration)
+
+
+def decode_local_scores(source, duration):
+    start = time.monotonic()
     command = [
         "ffmpeg", "-nostdin", "-v", "error", "-xerror",
-        "-protocol_whitelist", "https,tls,tcp,crypto", "-rw_timeout", "20000000",
-        "-user_agent", "Mozilla/5.0", "-referer", "https://fieldrush.gg/",
-        "-i", url, "-map", "0:v:0", "-an", "-sn", "-dn", "-threads", "2",
+        "-format_whitelist", "hls,mov,mpegts",
+        "-protocol_whitelist", "file,crypto", "-allowed_extensions", "ts,m4s,mp4,key",
+        "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn", "-threads", "2",
         "-vf", "fps=1:start_time=0:round=up,scale=1280:720,crop=340:110:470:20,format=gray",
         "-frames:v", str(MAX_SECONDS + 1), "-f", "rawvideo", "pipe:1",
     ]
@@ -262,6 +268,7 @@ def decode_scores(url):
         finally:
             process.kill()
             process.stdout.close()
+    print(f"Decoded and read {len(scores)} replay seconds in {time.monotonic() - start:.1f}s", flush=True)
     return scores
 
 
