@@ -581,7 +581,7 @@ class FixtureHighlightMoment {
   final Duration end;
 
   static Duration scannedStart(Duration banner) {
-    final start = banner - const Duration(seconds: 30);
+    final start = banner - const Duration(seconds: 45);
     return start.isNegative ? Duration.zero : start;
   }
 }

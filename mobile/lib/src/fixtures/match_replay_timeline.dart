@@ -39,6 +39,15 @@ class MatchReplayMoment {
   bool get isOwnGoal => eventType == 'OWN_GOAL';
   bool get isYellowCard => eventType == 'YELLOW_CARD';
   bool get canSeek => position != null;
+
+  bool isInLeadIn(Duration playhead) {
+    final start = highlightStart;
+    final banner = position;
+    return start != null &&
+        banner != null &&
+        start <= playhead &&
+        playhead < banner;
+  }
 }
 
 /// A pure projection of existing public events; it never invents match events

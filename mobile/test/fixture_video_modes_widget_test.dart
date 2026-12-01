@@ -48,11 +48,90 @@ void main() {
     expect(replay.fixture.fullGamePlaybackUrl, fixture.fullGamePlaybackUrl);
     expect(replay.fixtureRepository, same(detail.fixtureRepository));
     expect(replay.sourceLabel, 'CLAN');
+    expect(replay.initialGoalEventId, isNull);
     expect((await replay.refreshFixture!()).id, fixture.id);
     expect(find.byType(FieldrushMatchWatchScreen), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'overlapping clan highlights keep the active goal in fullscreen and replay',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final originalPlatform = VideoPlayerPlatform.instance;
+      final platform = _FakeVideoPlayerPlatform();
+      VideoPlayerPlatform.instance = platform;
+      addTearDown(() => VideoPlayerPlatform.instance = originalPlatform);
+      final date = DateTime.utc(2026, 7, 11, 18);
+      final fixture = _fixture(
+        status: FixtureStatus.finalResult,
+        broadcast: const FixtureBroadcast(
+          status: 'REPLAY_READY',
+          replayHlsUrl: 'https://example.com/replay.m3u8',
+          replayGoalPositions: {
+            'first': Duration(minutes: 3),
+            'second': Duration(minutes: 3, seconds: 20),
+          },
+        ),
+        timeline: [
+          _goal(
+            id: 'first',
+            minute: 3,
+            occurredAt: date.add(const Duration(minutes: 3)),
+          ),
+          _goal(
+            id: 'second',
+            minute: 3,
+            occurredAt: date.add(const Duration(minutes: 3, seconds: 20)),
+          ),
+        ],
+      );
+      await _pumpDetail(tester, fixture, sourceLabel: 'CLAN');
+      await _scrollToBroadcast(tester, 'WATCH MATCH');
+      await tester.pumpAndSettle();
+      final first = find.byKey(const ValueKey('highlight-goal-0'));
+      await tester.ensureVisible(first);
+      await tester.pump();
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      final fullscreen = find.byTooltip('Fullscreen');
+      await tester.ensureVisible(fullscreen);
+      await tester.pump();
+      await tester.tap(fullscreen);
+      await tester.pumpAndSettle();
+
+      // Both clips contain 2:50. Goal 1 is still the active chapter.
+      platform.setPosition(const Duration(minutes: 2, seconds: 50));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(find.textContaining('GOAL 1 OF 2'), findsOneWidget);
+
+      // Crossing the end of Goal 1 auto-advances to Goal 2's buildup.
+      platform.setPosition(const Duration(minutes: 3, seconds: 5));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('GOAL 2 OF 2'), findsOneWidget);
+      expect(platform.seekPositions.last, fixture.highlightMoments.last.start);
+      await tester.tap(find.byKey(const ValueKey('fullscreen-exit')));
+      await tester.pumpAndSettle();
+
+      final open = find.byTooltip('Pause');
+      await tester.ensureVisible(open);
+      await tester.pump();
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final replay = tester.widget<FieldrushMatchReplayScreen>(
+        find.byType(FieldrushMatchReplayScreen),
+      );
+      expect(replay.initialGoalEventId, 'second');
+      expect(replay.initialPosition, fixture.highlightMoments.last.start);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('focused editor watch Play cannot recursively open a replay', (
     tester,

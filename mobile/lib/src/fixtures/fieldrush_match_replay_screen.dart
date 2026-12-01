@@ -27,6 +27,7 @@ class FieldrushMatchReplayScreen extends StatefulWidget {
     this.refreshFixture,
     this.sourceLabel,
     this.initialPosition = Duration.zero,
+    this.initialGoalEventId,
     this.openClipEditor = false,
   });
 
@@ -37,6 +38,7 @@ class FieldrushMatchReplayScreen extends StatefulWidget {
   final Future<Fixture> Function()? refreshFixture;
   final String? sourceLabel;
   final Duration initialPosition;
+  final String? initialGoalEventId;
   final bool openClipEditor;
 
   @override
@@ -57,6 +59,7 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
   bool _editingClip = false;
   bool _openedInitialEditor = false;
   bool _seeking = false;
+  MatchReplayMoment? _leadInGoal;
   double? _scrubMilliseconds;
   bool _resumeAfterScrub = false;
   Future<void>? _pauseBeforeScrub;
@@ -81,6 +84,7 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
   void dispose() {
     _generation++;
     WidgetsBinding.instance.removeObserver(this);
+    _controller?.removeListener(_trackLeadIn);
     unawaited(_controller?.dispose());
     if (!identical(_pendingController, _controller)) {
       unawaited(_pendingController?.dispose());
@@ -126,8 +130,19 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
       }
       final previous = _controller;
       final ready = next;
+      final initialGoalId = widget.initialGoalEventId;
+      final initialGoal = initialGoalId == null
+          ? null
+          : _timeline(ready.value).moments
+                .where((moment) => moment.event.id == initialGoalId)
+                .firstOrNull;
+      previous?.removeListener(_trackLeadIn);
+      ready.addListener(_trackLeadIn);
       setState(() {
         _controller = ready;
+        _leadInGoal = initialGoal?.isInLeadIn(ready.value.position) == true
+            ? initialGoal
+            : null;
         _pendingController = null;
         _error = null;
       });
@@ -165,14 +180,32 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
     }
   }
 
-  Future<void> _seek(Duration target, {bool? resume}) async {
+  // During the buildup the playhead can still be on the previous goal.
+  // Once the selected banner is reached, normal timeline tracking takes over.
+  void _trackLeadIn() {
+    final goal = _leadInGoal;
+    if (!_seeking &&
+        goal != null &&
+        !goal.isInLeadIn(_controller!.value.position)) {
+      setState(() => _leadInGoal = null);
+    }
+  }
+
+  Future<void> _seek(
+    Duration target, {
+    bool? resume,
+    MatchReplayMoment? moment,
+  }) async {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized || _seeking) {
       return;
     }
     final generation = _generation;
     final shouldResume = resume ?? controller.value.isPlaying;
-    setState(() => _seeking = true);
+    setState(() {
+      _seeking = true;
+      _leadInGoal = moment?.isInLeadIn(target) == true ? moment : null;
+    });
     try {
       await _pauseBeforeScrub;
       await controller.pause();
@@ -194,6 +227,7 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
       }
     } catch (_) {
       if (mounted) {
+        setState(() => _leadInGoal = null);
         showFieldrushToast(
           context,
           'Could not jump to that moment. Try again.',
@@ -206,6 +240,7 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
           _scrubMilliseconds = null;
           _pauseBeforeScrub = null;
         });
+        _trackLeadIn();
       }
     }
   }
@@ -216,7 +251,10 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
     _pauseBeforeScrub = controller?.pause().catchError((Object _) {
       _resumeAfterScrub = false;
     });
-    setState(() => _scrubMilliseconds = value);
+    setState(() {
+      _leadInGoal = null;
+      _scrubMilliseconds = value;
+    });
   }
 
   Future<void> _options() async {
@@ -386,7 +424,7 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
       milliseconds:
           _scrubMilliseconds?.round() ?? value?.position.inMilliseconds ?? 0,
     );
-    final selected = timeline.currentMomentAt(position);
+    final selected = _leadInGoal ?? timeline.currentMomentAt(position);
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
       children: [
@@ -491,10 +529,12 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
             moment: moment,
             showScore: timeline.hasVerifiedScore,
             current: selected?.event.id == moment.event.id,
-            future: moment.position == null || moment.position! > position,
+            future:
+                selected?.event.id != moment.event.id &&
+                (moment.position == null || moment.position! > position),
             onTap: moment.position == null || _controller == null || _seeking
                 ? null
-                : () => unawaited(_seek(moment.seekPosition!)),
+                : () => unawaited(_seek(moment.seekPosition!, moment: moment)),
           ),
         ),
       );
@@ -540,10 +580,16 @@ class _FieldrushMatchReplayScreenState extends State<FieldrushMatchReplayScreen>
                               tooltip: moment.description,
                               onPressed: _seeking
                                   ? null
-                                  : () => unawaited(_seek(moment.seekPosition!)),
+                                  : () => unawaited(
+                                      _seek(
+                                        moment.seekPosition!,
+                                        moment: moment,
+                                      ),
+                                    ),
                               icon: _ReplayEventIcon(
                                 moment: moment,
                                 future:
+                                    _leadInGoal?.event.id != moment.event.id &&
                                     moment.position!.inMilliseconds > position,
                                 size: 11,
                               ),

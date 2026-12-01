@@ -4,7 +4,7 @@ export function scannedWindow(position: number, duration: number) {
     return null;
   }
   return {
-    start: Math.max(0, position - 30),
+    start: Math.max(0, position - 45),
     end: Math.min(duration, position + 5),
     goal: position,
   };
