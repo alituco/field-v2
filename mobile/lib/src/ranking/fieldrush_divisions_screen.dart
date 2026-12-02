@@ -240,13 +240,7 @@ class _DivisionRow extends StatelessWidget {
         : division.number == 5
         ? 'Under ${division.nextDivisionRating} skill rating'
         : '${division.minimumRating} to ${division.maximumRating} skill rating';
-    // The entry division's visual meter begins at the HTML's 900 SR marker;
-    // the canonical division still includes every rating below 1100.
-    final low = division.number == 5 ? 900 : division.minimumRating;
-    final high = division.nextDivisionRating ?? 1800;
-    final progress = current
-        ? ((sr! - low) / (high - low)).clamp(.04, 1.0).toDouble()
-        : 0.0;
+    final progress = current ? division.progressFor(sr!).clamp(.04, 1.0) : 0.0;
     final color = switch (division.number) {
       1 => const Color(0xFF26251F),
       2 => const Color(0xFF22406F),
@@ -369,7 +363,7 @@ class _DivisionRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '$low',
+                        '${division.minimumRating}',
                         style: _jakarta(10.5, weight: 7).copyWith(height: 1),
                       ),
                       const SizedBox(width: 10),
@@ -377,7 +371,7 @@ class _DivisionRow extends StatelessWidget {
                         child: Text(
                           division.isTop
                               ? 'Top division'
-                              : '${high - sr!} to Division ${division.number - 1}',
+                              : '${division.nextDivisionRating! - sr!} to Division ${division.number - 1}',
                           textAlign: TextAlign.right,
                           style: _jakarta(10.5, weight: 7).copyWith(height: 1),
                         ),

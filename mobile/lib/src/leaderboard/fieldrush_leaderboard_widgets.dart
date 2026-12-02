@@ -1709,7 +1709,7 @@ class _StandingCard extends StatelessWidget {
                             placement
                                 ? '$filled / 2'
                                 : next == null
-                                ? '1650+'
+                                ? '${division!.minimumRating}+'
                                 : '$next · D${division!.number - 1} ›',
                             style: _jakarta(
                               10,

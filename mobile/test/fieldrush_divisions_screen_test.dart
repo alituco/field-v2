@@ -20,14 +20,14 @@ const _season = LeaderboardSeason(
 );
 
 void main() {
-  testWidgets('HTML ranges descend from Division 1 and highlight actual SR', (
+  testWidgets('Rating ranges descend from Division 1 and highlight actual SR', (
     tester,
   ) async {
     var openedRanks = 0;
     await _pump(
       tester,
       FieldrushDivisionsScreen(
-        rating: _rating(1018),
+        rating: _rating(818),
         season: _season,
         cityName: 'Phoenix',
         onOpenRanks: () => openedRanks++,
@@ -37,11 +37,11 @@ void main() {
     expect(find.text('Divisions'), findsOneWidget);
     expect(find.text('Season 0 · Outfield'), findsOneWidget);
     for (final range in [
-      '1650+ skill rating',
-      '1500 to 1649 skill rating',
-      '1300 to 1499 skill rating',
-      '1100 to 1299 skill rating',
-      'Under 1100 skill rating',
+      '1400+ skill rating',
+      '1250 to 1399 skill rating',
+      '1100 to 1249 skill rating',
+      '900 to 1099 skill rating',
+      'Under 900 skill rating',
     ]) {
       expect(find.text(range), findsOneWidget);
     }
@@ -51,7 +51,7 @@ void main() {
     );
     final badge = find.byKey(const ValueKey('division-current-rating'));
     expect(
-      find.descendant(of: badge, matching: find.text('You · 1018')),
+      find.descendant(of: badge, matching: find.text('You · 818')),
       findsOneWidget,
     );
     expect(
@@ -62,7 +62,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('82 to Division 4'), findsOneWidget);
-    expect(find.text('900'), findsOneWidget);
+    expect(find.text('700'), findsOneWidget);
     expect(
       tester.getSize(find.byKey(const ValueKey('division-progress'))).width /
           tester
@@ -101,7 +101,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('30 to Division 3'), findsOneWidget);
+      expect(find.text('130 to Division 1'), findsOneWidget);
       expect(find.textContaining('8888'), findsNothing);
       expect(find.textContaining('You ·'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -131,7 +131,7 @@ void main() {
     await _pump(
       tester,
       FieldrushDivisionsScreen(
-        rating: _rating(1650),
+        rating: _rating(1400),
         prediction: const FieldrushPlacementPrediction(
           skillRating: 1000,
           countedMatches: 0,
@@ -139,7 +139,7 @@ void main() {
         onOpenRanks: () {},
       ),
     );
-    expect(find.text('You · 1650'), findsOneWidget);
+    expect(find.text('You · 1400'), findsOneWidget);
     expect(find.text('Top division'), findsOneWidget);
     expect(find.textContaining('Predicted'), findsNothing);
     expect(find.textContaining('to Division 0'), findsNothing);
@@ -150,11 +150,11 @@ void main() {
   ) async {
     for (final (sr, division) in [
       (0, 5),
-      (1099, 5),
-      (1100, 4),
-      (1300, 3),
-      (1500, 2),
-      (1650, 1),
+      (899, 5),
+      (900, 4),
+      (1100, 3),
+      (1250, 2),
+      (1400, 1),
     ]) {
       await _pump(
         tester,
@@ -184,7 +184,7 @@ void main() {
   });
 
   testWidgets('divisions fit narrow screens with large text', (tester) async {
-    for (final sr in [1018, 1650]) {
+    for (final sr in [818, 1400]) {
       await _pump(
         tester,
         FieldrushDivisionsScreen(

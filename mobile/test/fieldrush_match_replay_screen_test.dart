@@ -128,15 +128,94 @@ void main() {
     },
   );
 
-  testWidgets('tapping a scanned goal opens its lead-in', (tester) async {
+  testWidgets('a tapped goal stays selected throughout its buildup', (
+    tester,
+  ) async {
     await _pumpReplay(
       tester,
-      _fixture(replayGoalPositions: {'my-goal': const Duration(seconds: 129)}),
+      _fixture(
+        replayGoalPositions: {
+          'my-goal': const Duration(minutes: 5, seconds: 30),
+          'my-assist': const Duration(minutes: 6, seconds: 5),
+        },
+      ),
     );
-    expect(find.byKey(const ValueKey('replay-marker-my-assist')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('replay-moment-my-goal')));
+    final controller = tester
+        .widget<FieldrushVideoPlayer>(find.byType(FieldrushVideoPlayer))
+        .controller;
+    final firstGoal = find.byKey(const ValueKey('replay-moment-my-goal'));
+    final secondGoal = find.byKey(const ValueKey('replay-moment-my-assist'));
+    const selected = Color(0xFFEDF5E3);
+    expect(find.byKey(const ValueKey('replay-marker-late-goal')), findsNothing);
+
+    await tester.tap(secondGoal);
     await tester.pumpAndSettle();
-    expect(platform.seeks.last, const Duration(seconds: 99));
+    expect(platform.seeks.last, const Duration(minutes: 5, seconds: 20));
+    expect(tester.widget<Material>(secondGoal).color, selected);
+
+    // The second goal's buildup crosses the first goal's banner.
+    const betweenGoals = Duration(minutes: 5, seconds: 40);
+    await controller.seekTo(betweenGoals);
+    await tester.pump();
+    expect(tester.widget<Material>(firstGoal).color, Colors.transparent);
+    expect(tester.widget<Material>(secondGoal).color, selected);
+
+    await controller.seekTo(const Duration(minutes: 8));
+    await tester.pump();
+    expect(
+      tester
+          .widget<Material>(find.byKey(const ValueKey('replay-moment-blue')))
+          .color,
+      selected,
+    );
+    await controller.seekTo(betweenGoals);
+    await tester.pump();
+    expect(tester.widget<Material>(firstGoal).color, selected);
+
+    await tester.tap(find.byKey(const ValueKey('replay-marker-my-assist')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Material>(secondGoal).color, selected);
+    final slider = tester.widget<Slider>(
+      find.byKey(const ValueKey('match-replay-seek')),
+    );
+    final scrubTo = betweenGoals.inMilliseconds.toDouble();
+    slider.onChangeStart!(scrubTo);
+    slider.onChanged!(scrubTo);
+    slider.onChangeEnd!(scrubTo);
+    await tester.pumpAndSettle();
+    expect(controller.value.position, betweenGoals);
+    expect(tester.widget<Material>(firstGoal).color, selected);
+    expect(tester.widget<Material>(secondGoal).color, Colors.transparent);
+    await _closeReplay(tester);
+  });
+
+  testWidgets('opening Highlights selects the requested goal at replay start', (
+    tester,
+  ) async {
+    await _pumpReplay(
+      tester,
+      _fixture(
+        replayGoalPositions: {
+          'my-goal': const Duration(seconds: 12),
+          'my-assist': const Duration(seconds: 39),
+        },
+      ),
+      initialGoalEventId: 'my-assist',
+    );
+    expect(
+      tester
+          .widget<Material>(
+            find.byKey(const ValueKey('replay-moment-my-assist')),
+          )
+          .color,
+      const Color(0xFFEDF5E3),
+    );
+    expect(
+      tester
+          .widget<Material>(find.byKey(const ValueKey('replay-moment-my-goal')))
+          .color,
+      Colors.transparent,
+    );
     await _closeReplay(tester);
   });
 
@@ -392,6 +471,7 @@ Future<void> _pumpReplay(
   WidgetTester tester,
   Fixture fixture, {
   Duration initialPosition = Duration.zero,
+  String? initialGoalEventId,
   bool openClipEditor = false,
 }) async {
   tester.view.physicalSize = const Size(430, 1450);
@@ -405,6 +485,7 @@ Future<void> _pumpReplay(
         fixtureRepository: _FixtureRepository(),
         profileRepository: _ProfileRepository(),
         initialPosition: initialPosition,
+        initialGoalEventId: initialGoalEventId,
         openClipEditor: openClipEditor,
       ),
     ),

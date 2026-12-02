@@ -1405,7 +1405,9 @@ class FieldrushHomeRating extends StatelessWidget {
                     ).copyWith(fontWeight: FontWeight.w700),
                   ),
                   right: Text(
-                    next == null ? '1650+' : '$next · D${n - 1}',
+                    next == null
+                        ? '${division.minimumRating}+'
+                        : '$next · D${n - 1}',
                     style: _jakarta(10, tracking: .8),
                   ),
                 ),

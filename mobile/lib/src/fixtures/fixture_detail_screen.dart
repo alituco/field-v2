@@ -1026,7 +1026,7 @@ class _FixtureDetailScreenState extends State<FixtureDetailScreen> {
       widget.refreshFixture?.call() ??
       widget.fixtureRepository.getFixture(_fixture.id);
 
-  Future<void> _openReplay(Duration position) async {
+  Future<void> _openReplay(Duration position, String? goalEventId) async {
     if (!_fixture.isFinal) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -1038,6 +1038,7 @@ class _FixtureDetailScreenState extends State<FixtureDetailScreen> {
           refreshFixture: _loadReplayFixture,
           sourceLabel: widget.sourceLabel,
           initialPosition: position,
+          initialGoalEventId: goalEventId,
         ),
       ),
     );
@@ -3440,7 +3441,8 @@ class _BroadcastPanel extends StatefulWidget {
   final Duration initialPosition;
   final bool openClipEditor;
   final bool startWithFullGame;
-  final Future<void> Function(Duration position)? onOpenReplay;
+  final Future<void> Function(Duration position, String? goalEventId)?
+  onOpenReplay;
 
   @override
   State<_BroadcastPanel> createState() => _BroadcastPanelState();
@@ -3792,19 +3794,25 @@ class _BroadcastPanelState extends State<_BroadcastPanel> {
     }
   }
 
-  Future<void> _togglePlayback() async {
+  Future<void> _togglePlayback({String? goalEventId}) async {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
     if (fixture.isFinal && widget.onOpenReplay != null && !_fullscreenOpen) {
       if (_openingReplay) return;
       _openingReplay = true;
       try {
-        final position =
-            _showHighlights && fixture.broadcast?.replayGoalPositions == null
+        final resumeFullGame =
+            _showHighlights && fixture.broadcast?.replayGoalPositions == null;
+        final position = resumeFullGame
             ? _fullGamePosition
             : controller.value.position;
         await controller.pause();
-        if (mounted) await widget.onOpenReplay!(position);
+        if (mounted) {
+          await widget.onOpenReplay!(
+            position,
+            resumeFullGame ? null : goalEventId,
+          );
+        }
       } finally {
         _openingReplay = false;
       }
@@ -3830,6 +3838,33 @@ class _BroadcastPanelState extends State<_BroadcastPanel> {
     if (mounted) setState(() {});
   }
 
+  _PlaybackWindow _fullscreenPlaybackWindow(VideoPlayerValue value) {
+    final highlights = _showHighlights
+        ? _availableHighlights(_controller)
+        : const <FixtureHighlightMoment>[];
+    if (highlights.isEmpty) {
+      return _PlaybackWindow(
+        start: Duration.zero,
+        end: value.duration,
+        label: fixture.isLive
+            ? 'LIVE'
+            : _showHighlights
+            ? 'HIGHLIGHTS'
+            : 'FULL GAME',
+      );
+    }
+    final index = _activeHighlightIndex.clamp(0, highlights.length - 1);
+    final selected = highlights[index];
+    final event = selected.event;
+    final scorer = event.playerName == 'Unknown' ? 'Goal' : event.playerName;
+    return _PlaybackWindow(
+      start: selected.start,
+      end: selected.end > value.duration ? value.duration : selected.end,
+      label:
+          'GOAL ${index + 1} OF ${highlights.length}  ·  $scorer  ·  ${event.minute}\'',
+    );
+  }
+
   Future<void> _openFullscreen() async {
     final controller = _controller;
     if (_fullscreenOpen ||
@@ -3837,9 +3872,6 @@ class _BroadcastPanelState extends State<_BroadcastPanel> {
         !controller.value.isInitialized) {
       return;
     }
-    final highlights = _showHighlights
-        ? _availableHighlights(controller)
-        : const <FixtureHighlightMoment>[];
     _fullscreenOpen = true;
     try {
       await Navigator.of(context).push<void>(
@@ -3847,12 +3879,7 @@ class _BroadcastPanelState extends State<_BroadcastPanel> {
           builder: (_) => _FullscreenVideoPage(
             controller: controller,
             allowSeeking: fixture.isFinal,
-            highlights: highlights,
-            modeLabel: fixture.isLive
-                ? 'LIVE'
-                : _showHighlights
-                ? 'HIGHLIGHTS'
-                : 'FULL GAME',
+            playbackWindow: _fullscreenPlaybackWindow,
             onTogglePlayback: _togglePlayback,
           ),
         ),
@@ -4460,7 +4487,8 @@ class _BroadcastPanelState extends State<_BroadcastPanel> {
         seekKey: ValueKey(
           activeHighlight == null ? 'full-game-seek' : 'highlight-video-seek',
         ),
-        onTogglePlayback: _togglePlayback,
+        onTogglePlayback: () =>
+            _togglePlayback(goalEventId: activeHighlight?.event.id),
         onOpenFullscreen: _openFullscreen,
         actionOverlay: fixture.isFinal && fixture.fullGamePlaybackUrl != null
             ? _buildVideoActionOverlay()
@@ -6123,15 +6151,13 @@ class _FullscreenVideoPage extends StatefulWidget {
   const _FullscreenVideoPage({
     required this.controller,
     required this.allowSeeking,
-    required this.highlights,
-    required this.modeLabel,
+    required this.playbackWindow,
     required this.onTogglePlayback,
   });
 
   final VideoPlayerController controller;
   final bool allowSeeking;
-  final List<FixtureHighlightMoment> highlights;
-  final String modeLabel;
+  final _PlaybackWindow Function(VideoPlayerValue value) playbackWindow;
   final Future<void> Function() onTogglePlayback;
 
   @override
@@ -6164,31 +6190,6 @@ class _FullscreenVideoPageState extends State<_FullscreenVideoPage> {
     super.dispose();
   }
 
-  _PlaybackWindow _playbackWindow(VideoPlayerValue value) {
-    if (widget.highlights.isEmpty) {
-      return _PlaybackWindow(
-        start: Duration.zero,
-        end: value.duration,
-        label: widget.modeLabel,
-      );
-    }
-
-    var selected = widget.highlights.first;
-    for (final highlight in widget.highlights) {
-      if (value.position < highlight.start) break;
-      selected = highlight;
-    }
-    final event = selected.event;
-    final scorer = event.playerName == 'Unknown' ? 'Goal' : event.playerName;
-    final goalIndex = widget.highlights.indexOf(selected) + 1;
-    return _PlaybackWindow(
-      start: selected.start,
-      end: selected.end > value.duration ? value.duration : selected.end,
-      label:
-          'GOAL $goalIndex OF ${widget.highlights.length}  ·  $scorer  ·  ${event.minute}\'',
-    );
-  }
-
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.black,
@@ -6196,7 +6197,7 @@ class _FullscreenVideoPageState extends State<_FullscreenVideoPage> {
       child: ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: widget.controller,
         builder: (context, value, _) {
-          final window = _playbackWindow(value);
+          final window = widget.playbackWindow(value);
           return FieldrushVideoPlayer.fullscreen(
             controller: widget.controller,
             isLive: !widget.allowSeeking,

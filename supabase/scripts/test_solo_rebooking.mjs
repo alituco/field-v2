@@ -252,7 +252,8 @@ try {
     "definition := pg_get_functiondef('public.book_open_queue_game_server"));
   await db.exec(await source('20261012000100_one_active_game_per_player.sql'));
   const divisions = await source('20261012000500_game_division_ranges.sql');
-  await db.exec(fn(divisions, 'fieldrush_division_for_rating'));
+  const cutoffs = await source('20261201000100_player_division_cutoffs.sql');
+  await db.exec(fn(cutoffs, 'fieldrush_division_for_rating'));
   await db.exec(fn(divisions, 'assert_open_queue_division_eligibility'));
   const divisionStart = divisions.indexOf('do $migration$');
   const divisionEnd = divisions.indexOf("  definition := pg_get_functiondef('public.admin_save_game_schedule", divisionStart);
@@ -486,8 +487,8 @@ try {
   await asPlayer(capacityUser);
   await rejects(`insert into open_queue_bookings(game_id,profile_id,role) values(${q(capacityGame)},${q(capacityUser)},'GK')`, /goalkeeper|position|spots|full/i);
   const divided = await game({ highest_division: 1, lowest_division: 2 });
-  await rejects(`select preview_open_queue_booking_cost(${q(divided)},'DEF')`, /Your current division is 4/);
-  await rejects(`insert into open_queue_bookings(game_id,profile_id) values(${q(divided)},${q(capacityUser)})`, /Your current division is 4/);
+  await rejects(`select preview_open_queue_booking_cost(${q(divided)},'DEF')`, /Your current division is 3/);
+  await rejects(`insert into open_queue_bookings(game_id,profile_id) values(${q(divided)},${q(capacityUser)})`, /Your current division is 3/);
   await db.exec(`insert into test_restrictions values(${q(capacityUser)})`);
   await rejects(`select preview_open_queue_booking_cost(${q(capacityGame)},'DEF')`, /reliability restriction/);
 
