@@ -60,7 +60,7 @@ void main() {
     expect(find.text('0/2 placement games'), findsOneWidget);
     expect(find.text('????'), findsOneWidget);
     expect(find.text('1200'), findsNothing);
-    expect(find.text('DIVISION 4'), findsNothing);
+    expect(find.text('DIVISION 3'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -314,7 +314,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('PLAYER RATING'), findsOneWidget);
-    expect(find.text('DIVISION 4'), findsOneWidget);
+    expect(find.text('DIVISION 3'), findsOneWidget);
     expect(find.text('3 rated games'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('profile-player-rating-progress')),

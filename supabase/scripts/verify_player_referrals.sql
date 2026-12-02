@@ -233,7 +233,12 @@ begin
   perform pg_temp.ref_expect(not exists(select 1 from fieldrush_referral_private.attended_games where game_id=game3),
     'official no-contest correction withdraws qualification');
   -- No dependence on lifetime SR reset filters or hidden placement ratings.
-  perform pg_temp.ref_expect((fieldrush_referral_private.person(first_referrer)->>'rating_visible')::boolean=false, 'hidden placement does not expose division in referral lookup');
+  perform pg_temp.ref_expect((fieldrush_referral_private.person(first_referrer)->>'rating_visible')::boolean=false
+    and fieldrush_referral_private.person(first_referrer)->'division'='null'::jsonb, 'hidden placement does not expose division in referral lookup');
+  update public.fieldrush_player_rating_tracks set matches_played=2,skill_rating=1250
+    where profile_id=first_referrer and rating_track='OUTFIELD';
+  perform pg_temp.ref_expect((fieldrush_referral_private.person(first_referrer)->>'division')::integer=public.fieldrush_division_for_rating(1250),
+    'revealed referral badge uses the same outfield division as game eligibility');
 exception when others then
   -- No exception swallowing: preserve original test context on failures.
   raise;

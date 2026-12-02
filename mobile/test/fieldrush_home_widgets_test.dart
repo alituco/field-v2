@@ -638,8 +638,8 @@ void main() {
       );
       expect(find.text('SEASON 1'), findsOneWidget);
       expect(find.text('#7 in Phoenix'), findsOneWidget);
-      expect(find.text('SILVER'), findsOneWidget);
-      expect(find.text('101 SR to Division 3'), findsOneWidget);
+      expect(find.text('GOLD'), findsOneWidget);
+      expect(find.text('51 SR to Division 2'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-rating-event-1')), findsNothing);
       for (var day = 2; day <= 6; day++) {
         expect(find.byKey(ValueKey('home-rating-event-$day')), findsOneWidget);
@@ -662,7 +662,7 @@ void main() {
       final shields = tester.widgetList<FieldrushDivisionShield>(
         find.byType(FieldrushDivisionShield),
       );
-      expect(shields.where((shield) => shield.size == 36).single.division, 4);
+      expect(shields.where((shield) => shield.size == 36).single.division, 3);
       expect(shields.where((shield) => shield.size == 24).length, 4);
     },
   );
@@ -769,7 +769,7 @@ void main() {
       );
 
       expect(find.text('Evening, Sam'), findsOneWidget);
-      expect(find.text('Division 4 · 1199 skill rating'), findsOneWidget);
+      expect(find.text('Division 3 · 1199 skill rating'), findsOneWidget);
       expect(find.textContaining('Provisional'), findsNothing);
       expect(find.textContaining('Placement'), findsNothing);
       expect(tester.takeException(), isNull);

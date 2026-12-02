@@ -461,12 +461,14 @@ class _FieldrushGameDetailScreenState extends State<FieldrushGameDetailScreen> {
     }
     await _openReplay(
       goals.isEmpty ? position : goals.first.start,
+      initialGoalEventId: goals.firstOrNull?.event.id,
       openClipEditor: !highlights,
     );
   }
 
   Future<void> _openReplay(
     Duration position, {
+    String? initialGoalEventId,
     bool openClipEditor = false,
   }) async {
     final detail = _detail;
@@ -479,6 +481,7 @@ class _FieldrushGameDetailScreenState extends State<FieldrushGameDetailScreen> {
               widget.fixtureRepository ?? SupabaseFixtureRepository(),
           sourceLabel: 'SOLO',
           initialPosition: position,
+          initialGoalEventId: initialGoalEventId,
           openClipEditor: openClipEditor,
           profileRepository: widget.profileRepository,
           refreshFixture: () async => (await widget.repository.getMatchDetail(

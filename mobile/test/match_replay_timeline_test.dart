@@ -42,7 +42,7 @@ void main() {
     expect(goals.map((goal) => goal.event.id), ['early', 'late']);
     expect(goals.first.start, Duration.zero);
     expect(goals.first.end, const Duration(milliseconds: 7500));
-    expect(goals.last.start, const Duration(seconds: 63));
+    expect(goals.last.start, const Duration(seconds: 48));
     expect(goals.last.end, duration);
     expect(fixture.highlightMoments.first.event.id, 'early');
     final timeline = MatchReplayTimeline.fromFixture(

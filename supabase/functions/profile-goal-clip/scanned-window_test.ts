@@ -1,12 +1,12 @@
 import { scannedWindow } from "./scanned-window.ts";
-Deno.test("use the media clock and clamp either end of the 30s/5s window", () => {
+Deno.test("use the media clock and clamp either end of the 45s/5s window", () => {
   for (
-    const [goal, duration, start, end] of [[630, 1156, 600, 635], [
+    const [goal, duration, start, end] of [[630, 1156, 585, 635], [
       2,
       100,
       0,
       7,
-    ], [98, 100, 68, 100]]
+    ], [98, 100, 53, 100]]
   ) {
     const w = scannedWindow(goal, duration);
     if (w?.goal !== goal || w.start !== start || w.end !== end) {

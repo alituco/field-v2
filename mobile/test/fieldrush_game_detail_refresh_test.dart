@@ -277,6 +277,7 @@ void main() {
       'https://example.test/replay.mp4',
     );
     expect(replay.sourceLabel, 'SOLO');
+    expect(replay.initialGoalEventId, isNull);
     final player = tester.widget<FieldrushVideoPlayer>(
       find.byType(FieldrushVideoPlayer),
     );
@@ -358,6 +359,20 @@ void main() {
       tester,
       _Games()
         ..status = 'FINAL'
+        ..broadcast = const FixtureBroadcast(
+          status: 'REPLAY_READY',
+          replayGoalPositions: {'first': Duration(minutes: 2)},
+        )
+        ..timeline = const [
+          FixtureTimelineEvent(
+            id: 'first',
+            fixtureId: 'game',
+            createdAt: null,
+            eventType: 'GOAL',
+            minute: 2,
+            second: 0,
+          ),
+        ]
         ..videoUrl = 'https://example.test/replay.mp4',
     );
     await tester.tap(find.byKey(const ValueKey('game-tab-watch')));
@@ -369,6 +384,11 @@ void main() {
       find.byType(FieldrushMatchReplayScreen),
     );
     expect(screen.openClipEditor, isFalse);
+    expect(screen.initialGoalEventId, 'first');
+    expect(
+      screen.initialPosition,
+      screen.fixture.highlightMoments.single.start,
+    );
     expect(find.byKey(const ValueKey('custom-clip-range')), findsNothing);
     expect(find.byType(FixtureDetailScreen), findsNothing);
     expect(
@@ -662,6 +682,7 @@ class _Games extends Fake
   String status = 'OPEN';
   String? videoUrl;
   FixtureBroadcast? broadcast;
+  List<FixtureTimelineEvent> timeline = const [];
   int lookups = 0, cancellations = 0;
   final requestedGameIds = <String>[];
   Completer<OpenQueueBooking?>? nextLookup;
@@ -670,7 +691,7 @@ class _Games extends Fake
   OpenQueueMatchDetail get detail => OpenQueueMatchDetail(
     game: _gameModel(booked: booked, status: status),
     scorers: const [],
-    timeline: const [],
+    timeline: timeline,
     players: const [],
     videoUrl: videoUrl,
     broadcast: broadcast,

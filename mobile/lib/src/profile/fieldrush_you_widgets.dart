@@ -899,7 +899,7 @@ class _RatingCard extends StatelessWidget {
                         ),
                         trailing: Text(
                           next == null
-                              ? '1650+'
+                              ? '${division.minimumRating}+'
                               : '$next · D${division.number - 1} ›',
                           style: _jakarta(
                             10,
