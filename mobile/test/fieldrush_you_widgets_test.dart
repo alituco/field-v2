@@ -199,11 +199,11 @@ void main() {
         results: [for (var day = 1; day <= 7; day++) _event(day)],
       ),
     );
-    expect(find.text('DIVISION FOUR'), findsOneWidget);
+    expect(find.text('DIVISION THREE'), findsOneWidget);
     expect(find.text('#38 IN PHOENIX'), findsOneWidget);
     expect(find.text('1199'), findsOneWidget);
-    expect(find.text('101 SR to Division 3'), findsOneWidget);
-    expect(find.text('1300 · D3 ›'), findsOneWidget);
+    expect(find.text('51 SR to Division 2'), findsOneWidget);
+    expect(find.text('1250 · D2 ›'), findsOneWidget);
     expect(find.text('8 played · 50% won'), findsOneWidget);
     expect(find.text('9999'), findsNothing);
     expect(find.byKey(const ValueKey('you-result-1')), findsNothing);

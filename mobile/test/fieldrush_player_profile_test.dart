@@ -47,7 +47,7 @@ void main() {
       final actions = <String>[];
       await _pump(tester, _content(actions: actions));
       expect(find.text('VIEW ONLY'), findsNothing);
-      expect(find.text('DIVISION 4'), findsOneWidget);
+      expect(find.text('DIVISION 3'), findsOneWidget);
       expect(find.text('1199'), findsOneWidget);
       expect(find.text('Position unavailable'), findsNothing);
       expect(find.byType(FieldrushMatchRecordCard), findsOneWidget);
@@ -214,7 +214,7 @@ void main() {
   testWidgets('all divisions and placement fit 320 pixels with large text', (
     tester,
   ) async {
-    for (final rating in [900, 1199, 1388, 1563, 1742]) {
+    for (final rating in [800, 999, 1199, 1388, 1563]) {
       for (final matches in [0, 8]) {
         await _pump(
           tester,
@@ -307,10 +307,10 @@ void main() {
       )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     });
     for (final (name, rating, matches, scale, width) in [
-      ('player-bronze', 1046, 8, 1.0, 390.0),
-      ('player-silver', 1199, 8, 1.0, 390.0),
-      ('player-gold', 1388, 8, 1.0, 390.0),
-      ('player-royal', 1563, 8, 1.0, 390.0),
+      ('player-bronze', 846, 8, 1.0, 390.0),
+      ('player-silver', 999, 8, 1.0, 390.0),
+      ('player-gold', 1188, 8, 1.0, 390.0),
+      ('player-royal', 1363, 8, 1.0, 390.0),
       ('player-black-gold', 1742, 8, 1.0, 390.0),
       ('player-placement', 1200, 0, 1.0, 390.0),
       ('player-large-text', 1199, 8, 2.0, 320.0),

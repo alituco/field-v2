@@ -208,6 +208,8 @@ try {
   // the real prior quote/booking/capacity/schedule/generator function bodies.
   await db.exec(await source('20261012000500_game_division_ranges.sql'));
   checks++;
+  const cutoffs = await source('20261201000100_player_division_cutoffs.sql');
+  await db.exec(fn(cutoffs, 'fieldrush_division_for_rating'));
   await check(`select highest_division=1 and lowest_division=5 from open_queue_games where id=${q(existingGame)}`);
   await check(`select to_jsonb(g)-'highest_division'-'lowest_division' from open_queue_games g where id=${q(existingGame)}`, existingGameBefore);
   await check(`select highest_division=1 and lowest_division=5 from game_schedules where id=${q(legacySchedule.id)}`);
@@ -216,7 +218,7 @@ try {
   await check('select jsonb_agg(to_jsonb(i) order by id) from payment_intents i', existingPayments);
 
   // Threshold boundary values, including the exact two-match reveal cutoff.
-  const thresholds = [[-1,5],[0,5],[1099,5],[1100,4],[1299,4],[1300,3],[1499,3],[1500,2],[1649,2],[1650,1],[9999,1]];
+  const thresholds = [[-1,5],[0,5],[699,5],[700,5],[899,5],[900,4],[1099,4],[1100,3],[1249,3],[1250,2],[1399,2],[1400,1],[9999,1]];
   for (const [rating, division] of thresholds) await check(`select fieldrush_division_for_rating(${rating})`, division);
   for (const [rating, division] of thresholds) {
     const target = await game({highest_division:division,lowest_division:division,price_fils:0});
@@ -259,12 +261,12 @@ try {
   // Inclusive ranges allow either boundary, but cannot be bypassed through the
   // quote, production booking RPC or direct service-owned booking insertion.
   const middleRange = await game({highest_division:2,lowest_division:4,price_fils:0});
-  for (const rating of [1100,1300,1500]) {
+  for (const rating of [900,1100,1250]) {
     const user = await player(rating);
     assert.equal((await quote(middleRange, user)).total_fils, 0); checks++;
     await db.exec(book(middleRange)); checks++;
   }
-  for (const rating of [1099,1650]) {
+  for (const rating of [899,1400]) {
     const user = await player(rating);
     await rejectedPromise(quote(middleRange, user), /This game is for DIV 2–4/);
     await asPlayer(user);
@@ -274,7 +276,7 @@ try {
   }
 
   // A rating change between stale quote and booking is checked at registration.
-  const changingPlayer = await player(1300);
+  const changingPlayer = await player(1100);
   assert.equal((await quote(middleRange, changingPlayer)).total_fils, 0); checks++;
   await db.exec(`update player_ratings set skill_rating=1700 where profile_id=${q(changingPlayer)}`);
   await rejects(book(middleRange), /This game is for DIV 2–4/);
@@ -285,16 +287,16 @@ try {
   // cannot bypass a new division mismatch or manufacture a second booking;
   // money is retained in history and the established durable refund path runs.
   const paidRange = await game({highest_division:2,lowest_division:3});
-  const paidEligible = await player(1500);
+  const paidEligible = await player(1250);
   const successfulIntent = await paymentIntent(paidRange, paidEligible);
   const paidResult = await capture(successfulIntent);
   assert.equal(paidResult.status, 'FINALIZED'); checks++;
   await check(`select status='CONFIRMED' and amount_paid_fils=13000 and payment_method='CARD'
     from open_queue_bookings where payment_intent_id=${q(successfulIntent)}`);
-  const stalePaidPlayer = await player(1300);
+  const stalePaidPlayer = await player(1100);
   const staleIntent = await paymentIntent(paidRange, stalePaidPlayer);
   const staleBefore = await value(`select to_jsonb(i) from payment_intents i where id=${q(staleIntent)}`);
-  await db.exec(`update player_ratings set skill_rating=1650 where profile_id=${q(stalePaidPlayer)}`);
+  await db.exec(`update player_ratings set skill_rating=1400 where profile_id=${q(stalePaidPlayer)}`);
   const failedResult = await capture(staleIntent);
   assert.equal(failedResult.status, 'REQUIRES_REFUND'); checks++;
   assert.match(failedResult.failure_reason, /This game is for DIV 2–3/); checks++;
@@ -315,7 +317,7 @@ try {
 
   // The additive trigger never weakens one-game/capacity/account/reliability
   // gates. Same-player second-game insert still fails even when DIV matches.
-  const committed = await player(1300);
+  const committed = await player(1100);
   const first = await game({highest_division:3,lowest_division:3,price_fils:0});
   const second = await game({highest_division:3,lowest_division:3,price_fils:0});
   await db.exec(direct(first, committed)); checks++;
@@ -323,10 +325,10 @@ try {
   await rejectedPromise(quote(second, committed), /one upcoming or active game/);
   await asPlayer(committed);
   await rejects(book(second), /one upcoming or active game/);
-  const pendingPlayer = await player(1300);
+  const pendingPlayer = await player(1100);
   await db.exec(`insert into payment_intents(profile_id,payload) values(${q(pendingPlayer)},${json({game_id:first,role:'DEF'})})`);
   await rejects(direct(second, pendingPlayer), /earlier game checkout/);
-  const restrictedPlayer = await player(1300);
+  const restrictedPlayer = await player(1100);
   await db.exec(`insert into test_restrictions values(${q(restrictedPlayer)})`);
   await rejectedPromise(quote(second, restrictedPlayer), /reliability restriction/);
   await asPlayer(restrictedPlayer);
@@ -334,9 +336,9 @@ try {
   const notActive = await value('select gen_random_uuid()');
   await rejectedPromise(quote(second, notActive), /Complete your account setup/);
   const capacityGame = await game({highest_division:3,lowest_division:3,price_fils:0,defender_capacity:1});
-  await db.exec(direct(capacityGame, await player(1300))); checks++;
-  await rejects(direct(capacityGame, await player(1300)), /position just filled/);
-  await rejectedPromise(quote(capacityGame, await player(1300)), /no longer available|position|full/);
+  await db.exec(direct(capacityGame, await player(1100))); checks++;
+  await rejects(direct(capacityGame, await player(1100)), /position just filled/);
+  await rejectedPromise(quote(capacityGame, await player(1100)), /no longer available|position|full/);
 
   for (const [highest, lowest] of [[0,5],[1,6],[6,6],[-1,3],[4,2],[null,5],[1,null]]) {
     await rejects(createGame(highest, lowest), /Choose a division range/);

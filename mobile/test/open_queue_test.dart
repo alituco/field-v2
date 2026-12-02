@@ -86,11 +86,11 @@ void main() {
         isTrue,
       );
       expect(
-        restricted.allowsPlayerDivision(skillRating: 1099, matchesPlayed: 2),
+        restricted.allowsPlayerDivision(skillRating: 899, matchesPlayed: 2),
         isFalse,
       );
       expect(
-        restricted.allowsPlayerDivision(skillRating: 1650, matchesPlayed: 2),
+        restricted.allowsPlayerDivision(skillRating: 1400, matchesPlayed: 2),
         isFalse,
       );
       expect(
@@ -118,14 +118,14 @@ void main() {
   );
   test('Player Rating uses the shared five-division thresholds', () {
     expect(ratingDivisionLabel(0), 'Division 5');
-    expect(ratingDivisionLabel(1099), 'Division 5');
-    expect(ratingDivisionLabel(1100), 'Division 4');
-    expect(ratingDivisionLabel(1299), 'Division 4');
-    expect(ratingDivisionLabel(1300), 'Division 3');
-    expect(ratingDivisionLabel(1499), 'Division 3');
-    expect(ratingDivisionLabel(1500), 'Division 2');
-    expect(ratingDivisionLabel(1649), 'Division 2');
-    expect(ratingDivisionLabel(1650), 'Division 1');
+    expect(ratingDivisionLabel(899), 'Division 5');
+    expect(ratingDivisionLabel(900), 'Division 4');
+    expect(ratingDivisionLabel(1099), 'Division 4');
+    expect(ratingDivisionLabel(1100), 'Division 3');
+    expect(ratingDivisionLabel(1249), 'Division 3');
+    expect(ratingDivisionLabel(1250), 'Division 2');
+    expect(ratingDivisionLabel(1399), 'Division 2');
+    expect(ratingDivisionLabel(1400), 'Division 1');
     expect(ratingDivisionLabel(2600), 'Division 1');
   });
 
