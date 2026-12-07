@@ -388,6 +388,7 @@ jobs:
             supabase/functions/cloudflare-stream-webhook/replay_test.ts \
             supabase/functions/replay-scan-worker/auth_test.ts \
             supabase/functions/profile-goal-clip/scanned-window_test.ts \
+            supabase/functions/profile-goal-clip/uploaded-replay_test.ts \
             supabase/functions/profile-goal-clip/credited-goals_test.ts \
             supabase/scripts/_shared/environment_guard_test.ts \
             supabase/scripts/e2e/_shared_test.ts \
