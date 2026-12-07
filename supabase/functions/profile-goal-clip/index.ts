@@ -1,6 +1,18 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.86.0";
 import { scannedWindow } from "./scanned-window.ts";
 import { creditedGoal } from "./credited-goals.ts";
+import {
+  type ClipRegistry,
+  type ClipWindow,
+  isLiveRecording,
+  MissingStreamAsset,
+  requestDigest,
+  streamDownloadName,
+  type StreamDownloads,
+  type StreamRequest,
+  type StreamVideo,
+  uploadedMedia,
+} from "./uploaded-replay.ts";
 
 // deno-lint-ignore no-explicit-any
 type SupabaseAnyClient = ReturnType<typeof createClient<any, "public", any>>;
@@ -56,6 +68,7 @@ type ProfileHighlightRow = {
     | "FAILED";
   download_url: string | null;
   is_public: boolean;
+  updated_at: string;
 };
 
 type GoalClipRequest = {
@@ -65,20 +78,6 @@ type GoalClipRequest = {
   goal_timestamps: unknown;
   stream_started_at: string;
   stream_stopped_at: string | null;
-};
-
-type CloudflareVideo = {
-  uid?: unknown;
-  duration?: unknown;
-  readyToStream?: unknown;
-  thumbnail?: unknown;
-  playback?: {
-    hls?: unknown;
-  };
-  status?: {
-    state?: unknown;
-    errorReasonText?: unknown;
-  };
 };
 
 type CloudflareEnvelope<T> = {
@@ -97,19 +96,12 @@ type MatchSource = {
 
 type ReadyMatchSource = MatchSource & {
   durationSeconds: number;
+  liveRecording: boolean;
 };
 
 type GoalSource = MatchSource & {
   goalOccurredAt: string;
   goalTimestamps: string[];
-};
-
-type CloudflareDownloads = {
-  default?: {
-    status?: unknown;
-    url?: unknown;
-    percentComplete?: unknown;
-  };
 };
 
 type FunctionContext = {
@@ -258,11 +250,18 @@ async function createGoalClip(
   const clipRequest = goalClipRequest(data);
   let highlight = clipRequest.highlight;
   if (
-    highlight.processing_status === "READY" &&
+    highlight.processing_status === "READY" && highlight.provider_video_id &&
     highlight.video_url &&
     highlight.download_url
   ) {
     return json({ highlight });
+  }
+  if (
+    highlight.provider_source_video_id &&
+    highlight.clip_start_seconds != null &&
+    highlight.clip_end_seconds != null
+  ) {
+    return await refreshGoalClip(context, highlight.id);
   }
   if (highlight.processing_status === "FAILED") {
     const { data: retried, error: retryError } = await context.admin
@@ -292,7 +291,7 @@ async function createGoalClip(
   }
 
   try {
-    const sourceVideo = await cloudflareRequest<CloudflareVideo>(
+    const sourceVideo = await cloudflareRequest<StreamVideo>(
       context,
       `/stream/${encodeURIComponent(clipRequest.source_video_id)}`,
     );
@@ -336,29 +335,23 @@ async function createGoalClip(
       highlight.title,
     );
 
-    const { data: updated, error: updateError } = await context.admin
-      .from("profile_highlights")
-      .update({
-        provider_source_video_id: clipRequest.source_video_id,
-        provider_source_duration_seconds: roundMilliseconds(sourceDuration),
-        provider_video_id: null,
-        clip_start_seconds: roundMilliseconds(bounds.start),
-        clip_end_seconds: roundMilliseconds(bounds.end),
-        duration: formattedDuration(clipDuration),
-        thumbnail_url: urls.thumbnail,
-        video_url: urls.playback,
-        processing_status: "READY",
-        processing_error: null,
-        download_status: "READY",
-        download_url: urls.download,
-      })
-      .eq("id", highlight.id)
-      .eq("profile_id", context.userId)
-      .select(highlightSelect)
-      .single();
-    if (updateError) throw updateError;
-
-    return json({ highlight: profileHighlightRow(updated) });
+    const live = isLiveRecording(sourceVideo);
+    const updated = await updateOwnedHighlight(context, highlight.id, {
+      provider_source_video_id: clipRequest.source_video_id,
+      provider_source_duration_seconds: roundMilliseconds(sourceDuration),
+      clip_start_seconds: roundMilliseconds(bounds.start),
+      clip_end_seconds: roundMilliseconds(bounds.end),
+      duration: formattedDuration(clipDuration),
+      thumbnail_url: urls.thumbnail,
+      video_url: live ? urls.playback : null,
+      processing_status: live ? "READY" : "PROCESSING",
+      processing_error: null,
+      download_status: live ? "READY" : "PROCESSING",
+      download_url: live ? urls.download : null,
+    });
+    return live
+      ? json({ highlight: updated })
+      : await startSavedUpload(context, updated);
   } catch (error) {
     await context.admin
       .from("profile_highlights")
@@ -399,19 +392,14 @@ async function refreshGoalClip(
   if (!highlight.source_type) {
     throw new HttpError("That legacy highlight cannot be processed.", 400);
   }
+  const complete = highlight.processing_status === "READY" &&
+    highlight.download_status === "READY" && highlight.video_url &&
+    highlight.download_url;
   if (
-    highlight.processing_status === "READY" &&
-    highlight.download_status === "READY" &&
-    highlight.video_url &&
-    highlight.download_url
+    complete &&
+    (highlight.provider_video_id || !highlight.provider_source_video_id)
   ) {
     return json({ highlight });
-  }
-  if (highlight.profile_id !== context.userId) {
-    return json(
-      { highlight },
-      highlight.processing_status === "FAILED" ? 200 : 202,
-    );
   }
   if (
     highlight.provider_source_video_id &&
@@ -419,6 +407,22 @@ async function refreshGoalClip(
     highlight.clip_end_seconds != null &&
     highlight.clip_end_seconds > highlight.clip_start_seconds
   ) {
+    // Existing instant links may belong to an uploaded replacement replay.
+    // Bind every incomplete upload to its own asset, including older saved rows.
+    if (
+      highlight.provider_video_id ||
+      !isLiveRecording(
+        await cloudflareRequest<StreamVideo>(
+          context,
+          "/stream/" + encodeURIComponent(highlight.provider_source_video_id),
+        ),
+      )
+    ) {
+      return uploadResponse(await syncSavedUpload(context, highlight));
+    }
+    if (complete || highlight.profile_id !== context.userId) {
+      return json({ highlight }, complete ? 200 : 202);
+    }
     const clipDuration = highlight.clip_end_seconds -
       highlight.clip_start_seconds;
     const thumbnailTime = highlight.clip_start_seconds +
@@ -512,16 +516,13 @@ async function downloadGoalClip(
       streamStoppedAt: goalSource.streamStoppedAt,
     },
   );
-  return json({
-    media: instantMedia(
-      context.customerCode,
-      source.sourceVideoId,
-      bounds.start,
-      bounds.end,
-      clamp(bounds.goal, 0, source.durationSeconds),
-      "Field goal clip",
-    ),
-  });
+  return await prepareClipDownload(
+    context,
+    source,
+    bounds,
+    clamp(bounds.goal, 0, source.durationSeconds),
+    "Field goal clip",
+  );
 }
 
 async function createCustomClip(
@@ -559,19 +560,19 @@ async function createCustomClip(
   );
   const bounds = customClipBounds(start, end, source.durationSeconds);
   const title = requestedTitle || "Field match clip";
+  const thumb = bounds.start + ((bounds.end - bounds.start) / 2);
+  if (!saveToProfile) {
+    return await prepareClipDownload(context, source, bounds, thumb, title);
+  }
   const media = instantMedia(
     context.customerCode,
     source.sourceVideoId,
     bounds.start,
     bounds.end,
-    bounds.start + ((bounds.end - bounds.start) / 2),
+    thumb,
     title,
   );
-
-  if (!saveToProfile) {
-    return json({ media });
-  }
-
+  const live = source.liveRecording;
   const { data: latest, error: latestError } = await context.admin
     .from("profile_highlights")
     .select("sort_order")
@@ -585,37 +586,282 @@ async function createCustomClip(
     : Number(latest?.sort_order ?? -1);
   const sortOrder = Number.isFinite(latestSortOrder) ? latestSortOrder + 1 : 0;
 
-  const { data: inserted, error: insertError } = await context.admin
-    .from("profile_highlights")
-    .insert({
-      profile_id: context.userId,
-      title,
-      thumbnail_url: media.thumbnail_url,
-      video_url: media.video_url,
-      duration: media.duration,
-      views: 0,
-      clan_tag: null,
-      sort_order: sortOrder,
-      source_type: source.sourceType,
-      source_match_id: source.matchId,
-      source_event_id: null,
-      provider_source_video_id: source.sourceVideoId,
-      provider_source_duration_seconds: roundMilliseconds(
-        source.durationSeconds,
+  const values = {
+    profile_id: context.userId,
+    title,
+    thumbnail_url: media.thumbnail_url,
+    video_url: live ? media.video_url : null,
+    duration: media.duration,
+    views: 0,
+    clan_tag: null,
+    sort_order: sortOrder,
+    source_type: source.sourceType,
+    source_match_id: source.matchId,
+    source_event_id: null,
+    provider_source_video_id: source.sourceVideoId,
+    provider_source_duration_seconds: roundMilliseconds(
+      source.durationSeconds,
+    ),
+    provider_video_id: null,
+    provider_request_started_at: new Date().toISOString(),
+    clip_start_seconds: bounds.start,
+    clip_end_seconds: bounds.end,
+    processing_status: live ? "READY" : "PROCESSING",
+    processing_error: null,
+    download_status: live ? "READY" : "PROCESSING",
+    download_url: live ? media.download_url : null,
+  };
+  if (live) {
+    const { data, error } = await context.admin.from("profile_highlights")
+      .insert(values)
+      .select(highlightSelect).single();
+    if (error) throw error;
+    return json({ highlight: profileHighlightRow(data) });
+  }
+  // Existing app versions do not send an idempotency key. The same upload,
+  // title, owner and selection identify a retry of the same saved custom clip.
+  const key = JSON.stringify([
+    context.userId,
+    source.sourceType,
+    source.matchId,
+    source.sourceVideoId,
+    bounds.start,
+    bounds.end,
+    title,
+  ]);
+  const digest = await requestDigest(key);
+  const id = [
+    digest.slice(0, 8),
+    digest.slice(8, 12),
+    "5" + digest.slice(13, 16),
+    "8" + digest.slice(17, 20),
+    digest.slice(20, 32),
+  ].join("-");
+  const { error } = await context.admin.from("profile_highlights")
+    .upsert({ ...values, id }, { onConflict: "id", ignoreDuplicates: true });
+  if (error) throw error;
+  return await startSavedUpload(context, await loadOwnedHighlight(context, id));
+}
+
+function provider(context: FunctionContext): StreamRequest {
+  return (path, method, body) => cloudflareRequest(context, path, method, body);
+}
+
+function registry(context: FunctionContext, key: string): ClipRegistry {
+  const table = () => context.admin.from("uploaded_replay_clip_requests");
+  return {
+    async read() {
+      const { data, error } = await table().select("provider_video_id").eq(
+        "request_key",
+        key,
+      ).maybeSingle();
+      if (error) throw error;
+      return normalizedString(data?.provider_video_id);
+    },
+    async claim(token) {
+      const { data, error } = await context.admin.rpc(
+        "claim_uploaded_replay_clip",
+        {
+          request_key_to_use: key,
+          token_to_use: token,
+        },
+      );
+      if (error) throw error;
+      return data === true;
+    },
+    async save(token, uid) {
+      const { data, error } = await table().update({
+        provider_video_id: uid,
+        claim_token: null,
+        claimed_at: null,
+      }).eq("request_key", key).eq("claim_token", token).is(
+        "provider_video_id",
+        null,
+      )
+        .select("provider_video_id").maybeSingle();
+      if (error) throw error;
+      return normalizedString(data?.provider_video_id) ?? await this.read();
+    },
+    async forget(uid) {
+      const { error } = await table().update({
+        provider_video_id: null,
+        claim_token: null,
+        claimed_at: null,
+      }).eq("request_key", key).eq("provider_video_id", uid);
+      if (error) throw error;
+    },
+  };
+}
+
+async function startSavedUpload(
+  context: FunctionContext,
+  highlight: ProfileHighlightRow,
+) {
+  if (
+    highlight.provider_video_id && highlight.video_url &&
+    highlight.download_url &&
+    highlight.processing_status === "READY"
+  ) return json({ highlight });
+  let current = highlight;
+  try {
+    current = await syncSavedUpload(context, highlight);
+  } catch (error) {
+    // Creation is already durable. Status and background polling can resume
+    // this same selection after a transient provider or network failure.
+    if (highlight.processing_status !== "PROCESSING") throw error;
+    console.error("Uploaded clip preparation will retry", errorMessage(error));
+  }
+  const runtime = (globalThis as typeof globalThis & {
+    EdgeRuntime?: { waitUntil(task: Promise<void>): void };
+  }).EdgeRuntime;
+  if (runtime && needsClipRefresh(current)) {
+    runtime.waitUntil(
+      finishSavedUpload(context, current).catch((error) =>
+        console.error(
+          "Uploaded clip remains available for status polling",
+          errorMessage(error),
+        )
       ),
-      provider_video_id: null,
-      provider_request_started_at: new Date().toISOString(),
-      clip_start_seconds: bounds.start,
-      clip_end_seconds: bounds.end,
-      processing_status: "READY",
-      processing_error: null,
-      download_status: "READY",
-      download_url: media.download_url,
-    })
-    .select(highlightSelect)
-    .single();
-  if (insertError) throw insertError;
-  return json({ highlight: profileHighlightRow(inserted) });
+    );
+  }
+  return uploadResponse(current);
+}
+
+function uploadResponse(row: ProfileHighlightRow) {
+  return json(
+    { highlight: row },
+    row.processing_status === "PROCESSING" ? 202 : 200,
+  );
+}
+
+function needsClipRefresh(row: ProfileHighlightRow) {
+  return row.processing_status === "PROCESSING" ||
+    (row.processing_status === "READY" && row.download_status === "PROCESSING");
+}
+
+async function finishSavedUpload(
+  context: FunctionContext,
+  row: ProfileHighlightRow,
+) {
+  const deadline = Date.now() + 110_000;
+  while (needsClipRefresh(row) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    row = await syncSavedUpload(context, row);
+  }
+}
+
+async function syncSavedUpload(
+  context: FunctionContext,
+  highlight: ProfileHighlightRow,
+) {
+  const window = {
+    source: highlight.provider_source_video_id!,
+    start: highlight.clip_start_seconds!,
+    end: highlight.clip_end_seconds!,
+  };
+  const key = "highlight:" + highlight.id;
+  const result = await uploadedMedia(
+    provider(context),
+    registry(context, key),
+    key,
+    window,
+    highlight.provider_video_id,
+  );
+  const ready = result.state === "ready";
+  const failed = result.state === "failed";
+  const values = {
+    provider_video_id: result.uid,
+    processing_status: ready ? "READY" : failed ? "FAILED" : "PROCESSING",
+    processing_error: failed ? result.reason : null,
+    video_url: ready ? result.playback : null,
+    download_url: ready && result.download
+      ? namedDownloadUrl(result.download, highlight.title)
+      : null,
+    download_status: ready && result.download
+      ? "READY"
+      : failed || (ready && result.downloadFailed)
+      ? "FAILED"
+      : "PROCESSING",
+  };
+  // Concurrent polls and goal removal can update this post while Stream is
+  // replying. Never overwrite a newer readiness state or a withdrawn goal.
+  const { data, error } = await context.admin.from("profile_highlights").update(
+    values,
+  )
+    .eq("id", highlight.id).eq("updated_at", highlight.updated_at).select(
+      highlightSelect,
+    ).maybeSingle();
+  if (error) throw error;
+  return data
+    ? profileHighlightRow(data)
+    : await loadVisibleHighlight(context, highlight.id);
+}
+
+async function prepareClipDownload(
+  context: FunctionContext,
+  source: ReadyMatchSource,
+  bounds: { start: number; end: number },
+  thumb: number,
+  title: string,
+) {
+  const media = instantMedia(
+    context.customerCode,
+    source.sourceVideoId,
+    bounds.start,
+    bounds.end,
+    thumb,
+    title,
+  );
+  if (source.liveRecording) return json({ media });
+  const window: ClipWindow = {
+    source: source.sourceVideoId,
+    start: media.start_seconds,
+    end: media.end_seconds,
+  };
+  const key = [
+    "download",
+    window.source,
+    Math.round(window.start * 1000),
+    Math.round(window.end * 1000),
+  ].join(":");
+  const store = registry(context, key);
+  let uid: string | null = null;
+  // Released apps require a finished MP4 in the response and do not poll this
+  // action. Keep its UID across requests if encoding outlasts this invocation.
+  const deadline = Date.now() + 110_000;
+  do {
+    const result = await uploadedMedia(
+      provider(context),
+      store,
+      key,
+      window,
+      uid,
+    );
+    uid = result.uid;
+    if (result.state === "failed") throw new HttpError(result.reason, 502);
+    if (result.state === "ready") {
+      if (result.download) {
+        return json({
+          media: {
+            ...media,
+            video_url: result.playback,
+            download_url: namedDownloadUrl(result.download, title),
+          },
+        });
+      }
+      if (result.downloadFailed) {
+        throw new HttpError(
+          "The provider could not prepare this clip download. Try again.",
+          502,
+        );
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  } while (Date.now() < deadline);
+  throw new HttpError(
+    "Your clip is still processing. Try downloading it again in a moment.",
+    409,
+  );
 }
 
 async function prepareFullGameDownload(
@@ -628,12 +874,12 @@ async function prepareFullGameDownload(
     context,
     await loadMatchSource(context, sourceType, matchId),
   );
-  let downloads = await cloudflareRequest<CloudflareDownloads>(
+  let downloads = await cloudflareRequest<StreamDownloads>(
     context,
     `/stream/${encodeURIComponent(source.sourceVideoId)}/downloads`,
   );
   if (!downloads.default) {
-    downloads = await cloudflareRequest<CloudflareDownloads>(
+    downloads = await cloudflareRequest<StreamDownloads>(
       context,
       `/stream/${encodeURIComponent(source.sourceVideoId)}/downloads`,
       "POST",
@@ -736,7 +982,7 @@ async function readyMatchSource(
   context: FunctionContext,
   source: MatchSource,
 ): Promise<ReadyMatchSource> {
-  const sourceVideo = await cloudflareRequest<CloudflareVideo>(
+  const sourceVideo = await cloudflareRequest<StreamVideo>(
     context,
     `/stream/${encodeURIComponent(source.sourceVideoId)}`,
   );
@@ -749,7 +995,11 @@ async function readyMatchSource(
   if (sourceVideo.readyToStream !== true && sourceState !== "ready") {
     throw new HttpError("The match recording is still processing.", 409);
   }
-  return { ...source, durationSeconds };
+  return {
+    ...source,
+    durationSeconds,
+    liveRecording: isLiveRecording(sourceVideo),
+  };
 }
 
 async function goalClipBounds(
@@ -952,6 +1202,12 @@ async function cloudflareRequest<T>(
       body: body ? JSON.stringify(body) : undefined,
     },
   );
+  if (
+    response.status === 404 && method === "GET" &&
+    /^\/stream\/[^/?]+$/.test(path)
+  ) {
+    throw new MissingStreamAsset("This recording is no longer available.");
+  }
   const raw = await response.text();
   let payload: CloudflareEnvelope<T>;
   try {
@@ -1039,7 +1295,7 @@ function liveInstantClipUrls(
   const time = `${roundMilliseconds(startSeconds)}s`;
   const duration = `${roundMilliseconds(durationSeconds)}s`;
   const clipQuery = new URLSearchParams({ time, duration }).toString();
-  const fileName = `${safeProviderName(title).replaceAll(" ", "_")}.mp4`;
+  const fileName = streamDownloadName(title);
   const downloadQuery = new URLSearchParams({
     time,
     duration,
@@ -1088,7 +1344,7 @@ function instantMedia(
 function namedDownloadUrl(url: string, fileName: string) {
   try {
     const parsed = new URL(url);
-    parsed.searchParams.set("filename", safeProviderName(fileName));
+    parsed.searchParams.set("filename", streamDownloadName(fileName));
     return parsed.toString();
   } catch {
     throw new HttpError("Cloudflare returned an invalid download URL.", 502);
@@ -1111,11 +1367,6 @@ function formattedDuration(seconds: number) {
   const rounded = Math.max(0, Math.round(seconds));
   const minutes = Math.floor(rounded / 60);
   return `${minutes}:${String(rounded % 60).padStart(2, "0")}`;
-}
-
-function safeProviderName(title: string) {
-  return title.replace(/[^a-z0-9 _-]/gi, "").trim().slice(0, 80) ||
-    "Field goal clip";
 }
 
 function roundMilliseconds(value: number) {
