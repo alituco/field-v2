@@ -165,7 +165,7 @@ async function verifyProfileMatchClips() {
     goalDownload.status === 200,
     "An arbitrary viewer cannot download a goal.",
   );
-  assertMedia(objectValue(goalDownload.body.media), 0, 60);
+  await assertMedia(objectValue(goalDownload.body.media), 0, 60);
   const goalRowsAfterDownload = await highlightsForGoal(source);
   assert(
     goalRowsAfterDownload.length === goalRowsBeforeDownload.length,
@@ -182,7 +182,7 @@ async function verifyProfileMatchClips() {
   });
   assert(customDownload.status === 200, "A valid 60-second clip was rejected.");
   const customMedia = objectValue(customDownload.body.media);
-  assertMedia(customMedia, 60, 60);
+  await assertMedia(customMedia, 60, 60);
 
   const tooLong = await invoke(viewer, {
     action: "custom_clip",
@@ -449,7 +449,8 @@ async function verifySavedPlayback(
   const id = requiredString(highlight.id);
   const deadline = Date.now() + 120_000;
   while (
-    highlight.processing_status === "PROCESSING" && Date.now() < deadline
+    (highlight.processing_status === "PROCESSING" ||
+      highlight.download_status === "PROCESSING") && Date.now() < deadline
   ) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     const next = await invoke(client, { action: "status", highlight_id: id });
@@ -469,6 +470,7 @@ async function verifySavedPlayback(
     Number.isFinite(start) && end > start,
     "Saved clip has invalid bounds.",
   );
+  await verifyClipDownload(highlight.download_url);
   const master = await fetch(requiredString(highlight.video_url));
   assert(master.ok, "Could not load the saved clip playlist.");
   let playlist = await master.text();
@@ -497,13 +499,13 @@ async function verifySavedPlayback(
   );
 }
 
-function assertMedia(
+async function assertMedia(
   media: Record<string, unknown>,
   expectedDuration: number,
   maximumDuration: number,
 ) {
   assertUrl(media.video_url, "Clip video");
-  assertUrl(media.download_url, "Clip download");
+  await verifyClipDownload(media.download_url);
   assertUrl(media.thumbnail_url, "Clip thumbnail");
   const duration = Number(media.duration_seconds);
   assert(
@@ -511,6 +513,34 @@ function assertMedia(
       duration <= maximumDuration,
     "The clip duration is outside its expected range.",
   );
+}
+
+async function verifyClipDownload(value: unknown) {
+  const url = requiredString(value);
+  assertUrl(url, "Clip download");
+  const response = await fetch(url, { headers: { Range: "bytes=0-31" } });
+  assert(
+    response.ok && response.body,
+    `Clip download returned HTTP ${response.status}.`,
+  );
+  const reader = response.body.getReader();
+  try {
+    const header = new Uint8Array(12);
+    let filled = 0;
+    while (filled < header.length) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const count = Math.min(chunk.value.length, header.length - filled);
+      header.set(chunk.value.subarray(0, count), filled);
+      filled += count;
+    }
+    assert(
+      new TextDecoder().decode(header.subarray(4, 8)) === "ftyp",
+      "Download did not serve an MP4.",
+    );
+  } finally {
+    await reader.cancel();
+  }
 }
 
 function assertUrl(value: unknown, label: string) {

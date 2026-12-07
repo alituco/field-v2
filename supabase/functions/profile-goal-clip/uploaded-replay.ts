@@ -30,6 +30,13 @@ export type ClipRegistry = {
 
 export class MissingStreamAsset extends Error {}
 
+// Stream accepts an ASCII filename stem with letters, digits, "_" or "-".
+export function streamDownloadName(title: string) {
+  const stem = title.trim().replace(/\.mp4$/i, "")
+    .replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+  return (stem || "Field_goal_clip") + ".mp4";
+}
+
 export function isLiveRecording(video: StreamVideo) {
   return Boolean(video.liveInput?.trim());
 }

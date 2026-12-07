@@ -3,6 +3,7 @@ import {
   isLiveRecording,
   MissingStreamAsset,
   requestDigest,
+  streamDownloadName,
   type StreamRequest,
   type StreamVideo,
   uploadedMedia,
@@ -175,4 +176,18 @@ Deno.test("an MP4 link to the parent match is never returned", async () => {
     result.state === "ready" && result.download === null &&
       result.downloadFailed,
   );
+});
+
+Deno.test("Stream MP4 filenames support released-app titles and already named full matches", () => {
+  for (
+    const [title, expected] of [
+      ["Field match clip", "Field_match_clip.mp4"],
+      ["White goal - 2:1!", "White_goal_-_2_1.mp4"],
+      ["Field_full_match.mp4", "Field_full_match.mp4"],
+      ["   هدف ⚽   ", "Field_goal_clip.mp4"],
+    ]
+  ) {
+    const name = streamDownloadName(title);
+    assert(name === expected && /^[a-zA-Z0-9_-]+\.mp4$/.test(name));
+  }
 });
