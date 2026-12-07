@@ -58,7 +58,10 @@ async function verifyProfileMatchClips() {
     event_id: source.eventId,
     title: "Assist verification clip",
   });
-  assert(assistantSave.status === 200, "The assister could not save the goal.");
+  assert(
+    [200, 202].includes(assistantSave.status),
+    "The assister could not save the goal.",
+  );
   const assistantHighlight = objectValue(assistantSave.body.highlight);
   assert(
     assistantHighlight.profile_id === source.assistProfileId &&
@@ -67,6 +70,7 @@ async function verifyProfileMatchClips() {
   );
   const assistantHighlightId = requiredString(assistantHighlight.id);
   cleanupHighlightIds.push(assistantHighlightId);
+  await verifySavedPlayback(assistant, assistantHighlight);
 
   const scorerSave = await invoke(scorer, {
     action: "create",
@@ -76,7 +80,7 @@ async function verifyProfileMatchClips() {
     title: "Scorer verification clip",
   });
   assert(
-    scorerSave.status === 200,
+    [200, 202].includes(scorerSave.status),
     "The scorer could not independently save the assisted goal.",
   );
   const scorerHighlight = objectValue(scorerSave.body.highlight);
@@ -200,7 +204,7 @@ async function verifyProfileMatchClips() {
     save_to_profile: true,
   });
   assert(
-    customSave.status === 200,
+    [200, 202].includes(customSave.status),
     "A valid custom profile clip was rejected.",
   );
   const customHighlight = objectValue(customSave.body.highlight);
@@ -212,6 +216,7 @@ async function verifyProfileMatchClips() {
     "The custom profile clip metadata is incorrect.",
   );
   cleanupHighlightIds.push(requiredString(customHighlight.id));
+  await verifySavedPlayback(viewer, customHighlight);
 
   const fullGame = await invoke(viewer, {
     action: "full_game_download",
@@ -435,6 +440,61 @@ async function visibleHighlight(
     .maybeSingle();
   if (error) throw error;
   return data as { id: string; is_public: boolean } | null;
+}
+
+async function verifySavedPlayback(
+  client: SupabaseAnyClient,
+  highlight: Record<string, unknown>,
+) {
+  const id = requiredString(highlight.id);
+  const deadline = Date.now() + 120_000;
+  while (
+    highlight.processing_status === "PROCESSING" && Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const next = await invoke(client, { action: "status", highlight_id: id });
+    assert(
+      [200, 202].includes(next.status),
+      "Saved clip status lookup failed.",
+    );
+    highlight = objectValue(next.body.highlight);
+  }
+  assert(
+    highlight.processing_status === "READY",
+    "Saved clip did not become playable.",
+  );
+  const start = Number(highlight.clip_start_seconds);
+  const end = Number(highlight.clip_end_seconds);
+  assert(
+    Number.isFinite(start) && end > start,
+    "Saved clip has invalid bounds.",
+  );
+  const master = await fetch(requiredString(highlight.video_url));
+  assert(master.ok, "Could not load the saved clip playlist.");
+  let playlist = await master.text();
+  if (!playlist.includes("#EXTINF:")) {
+    const firstVariant = playlist.match(/^#EXT-X-STREAM-INF:[^\n]*\n([^#\n]+)/m)
+      ?.[1]?.trim();
+    assert(firstVariant, "Clip master contains no playable rendition.");
+    const rendition = await fetch(new URL(firstVariant, master.url));
+    assert(rendition.ok, "Could not load the clip rendition.");
+    playlist = await rendition.text();
+  }
+  const segments = [...playlist.matchAll(/^#EXTINF:([\d.]+),/gm)].map((m) =>
+    Number(m[1])
+  );
+  assert(segments.length > 0, "Clip rendition contains no segments.");
+  const served = segments.reduce((sum, duration) => sum + duration, 0);
+  // Live instant clips can round to segment boundaries. Encoded uploads are frame accurate.
+  const tolerance = highlight.provider_video_id
+    ? 1
+    : 2 * Math.max(...segments) + 0.1;
+  assert(
+    Math.abs(served - (end - start)) <= tolerance,
+    `Saved clip serves ${served} seconds for a ${
+      end - start
+    }-second selection.`,
+  );
 }
 
 function assertMedia(
