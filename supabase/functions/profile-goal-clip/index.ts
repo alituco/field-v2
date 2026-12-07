@@ -7,6 +7,7 @@ import {
   isLiveRecording,
   MissingStreamAsset,
   requestDigest,
+  streamDownloadName,
   type StreamDownloads,
   type StreamRequest,
   type StreamVideo,
@@ -1294,7 +1295,7 @@ function liveInstantClipUrls(
   const time = `${roundMilliseconds(startSeconds)}s`;
   const duration = `${roundMilliseconds(durationSeconds)}s`;
   const clipQuery = new URLSearchParams({ time, duration }).toString();
-  const fileName = `${safeProviderName(title).replaceAll(" ", "_")}.mp4`;
+  const fileName = streamDownloadName(title);
   const downloadQuery = new URLSearchParams({
     time,
     duration,
@@ -1343,7 +1344,7 @@ function instantMedia(
 function namedDownloadUrl(url: string, fileName: string) {
   try {
     const parsed = new URL(url);
-    parsed.searchParams.set("filename", safeProviderName(fileName));
+    parsed.searchParams.set("filename", streamDownloadName(fileName));
     return parsed.toString();
   } catch {
     throw new HttpError("Cloudflare returned an invalid download URL.", 502);
@@ -1366,11 +1367,6 @@ function formattedDuration(seconds: number) {
   const rounded = Math.max(0, Math.round(seconds));
   const minutes = Math.floor(rounded / 60);
   return `${minutes}:${String(rounded % 60).padStart(2, "0")}`;
-}
-
-function safeProviderName(title: string) {
-  return title.replace(/[^a-z0-9 _-]/gi, "").trim().slice(0, 80) ||
-    "Field goal clip";
 }
 
 function roundMilliseconds(value: number) {
