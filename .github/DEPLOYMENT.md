@@ -93,7 +93,10 @@ It:
     job records the verified deployment (PR jobs have no deployment-write token);
 12. builds Field Staging with Xcode 26, signs it for App Store distribution,
     and uploads it to App Store Connect for the `admins` internal TestFlight
-    group.
+    group. A read-only status check reports processing, internal beta state and
+    group assignment for recent Field Staging builds. A timeout or missing API
+    permission leaves availability unconfirmed. Check App Store Connect before
+    treating a successful upload as ready to install.
 
 It never resets hosted staging or touches ordinary staging users and games.
 E2E records are tagged with the run id. Started jobs clean mutable records inside

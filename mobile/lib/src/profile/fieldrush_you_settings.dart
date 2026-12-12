@@ -33,7 +33,7 @@ enum YouNotificationOption {
   ladderMoves(
     'ladder_moves',
     'Ladder moves',
-    'Changes to your place in the rankings.',
+    'When you move up in your city or worldwide.',
   ),
   replaysReady(
     'replays_ready',
@@ -43,7 +43,7 @@ enum YouNotificationOption {
   newsAndOffers(
     'news_and_offers',
     'News & offers',
-    'Updates and offers from Fieldrush.',
+    'Fieldrush announcements and promotions for your city or all players.',
   );
 
   const YouNotificationOption(this.key, this.label, this.description);

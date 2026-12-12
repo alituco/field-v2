@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:phone_numbers_parser/phone_numbers_parser.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'auth_digits.dart';
 import 'auth_repository.dart';
 import 'fieldrush_account.dart';
 import 'fieldrush_account_screen.dart' show fieldrushAccountError;
@@ -196,6 +197,7 @@ class _FieldrushRecoveryScreenState extends State<FieldrushRecoveryScreen>
                   enabled: !_busy,
                   keyboardType: TextInputType.number,
                   inputFormatters: [
+                    const AuthDigitFormatter(),
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(6),
                   ],

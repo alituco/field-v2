@@ -12,6 +12,7 @@ import '../markets/fieldrush_city.dart';
 import '../markets/fieldrush_city_repository.dart';
 import '../ui/field_loading.dart';
 import '../ui/fieldrush_modal.dart';
+import 'auth_digits.dart';
 import 'auth_repository.dart';
 import 'date_of_birth.dart';
 import 'fieldrush_account.dart';
@@ -1291,6 +1292,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     enableSuggestions: capitalization != TextCapitalization.none,
     autofillHints: autofill == null ? null : [autofill],
     inputFormatters: [
+      if (numeric) const AuthDigitFormatter(),
       if (numeric) FilteringTextInputFormatter.digitsOnly,
       if (maxLength != null) LengthLimitingTextInputFormatter(maxLength),
     ],
@@ -1361,6 +1363,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
               autofillHints: const [AutofillHints.oneTimeCode],
               showCursor: false,
               inputFormatters: [
+                const AuthDigitFormatter(),
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(6),
               ],

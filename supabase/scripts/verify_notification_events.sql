@@ -62,7 +62,7 @@ select pg_temp.notification_event_assert(fieldrush_private.emit_ready_replay('SO
 select pg_temp.notification_event_assert(fieldrush_private.emit_ready_replay('CLAN','fe154000-0000-4000-8000-000000000099')=0,
   'a nonexistent clan replay has no recipients');
 select pg_temp.notification_event_assert(not has_function_privilege('authenticated',
-  'public.admin_publish_fieldrush_news(uuid,uuid,text,text,text,timestamptz,boolean)','EXECUTE'),
+  'public.admin_publish_fieldrush_news(uuid,uuid,text,text,text,timestamptz,boolean,text)','EXECUTE'),
   'players cannot publish marketing campaigns');
 select pg_temp.notification_event_assert(not has_function_privilege('service_role',
   'fieldrush_private.emit_notification_event(uuid,text,text,text,text,text,uuid,jsonb)','EXECUTE'),

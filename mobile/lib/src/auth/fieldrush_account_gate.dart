@@ -408,7 +408,8 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
         return FieldrushSignupNotifications(
           key: ValueKey('push-offer-$owner'),
           cityId: account.preferredCityId ?? 'phoenix',
-          answer: (allow) => _push.answerSignupOffer(owner, allow: allow),
+          answer: (allow, extras) =>
+              _push.answerSignupOffer(owner, allow: allow, extras: extras),
           onDone: () {
             if (mounted && _freshSignup == owner) {
               setState(() => _freshSignup = null);

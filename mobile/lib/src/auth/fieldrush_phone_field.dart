@@ -2,12 +2,13 @@ import 'package:country_picker/country_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:phone_numbers_parser/phone_numbers_parser.dart';
 
+import 'auth_digits.dart';
 import 'fieldrush_auth_theme.dart';
 import '../ui/fieldrush_modal.dart';
 
 /// Accepts national input in the selected country or a pasted +E.164 number.
 String? normalizeFieldrushPhone(String input, {IsoCode country = IsoCode.US}) {
-  final value = input.trim();
+  final value = normalizeAuthDigits(input.trim());
   if (value.isEmpty || RegExp(r'[^\d+\s().-]').hasMatch(value)) return null;
   try {
     final parsed = PhoneNumber.parse(
@@ -116,6 +117,7 @@ class _FieldrushPhoneFieldState extends State<FieldrushPhoneField> {
                     controller: widget.controller,
                     enabled: widget.enabled,
                     keyboardType: TextInputType.phone,
+                    inputFormatters: const [AuthDigitFormatter()],
                     autofillHints: const [AutofillHints.telephoneNumber],
                     textInputAction: TextInputAction.done,
                     style: const TextStyle(
@@ -195,7 +197,7 @@ class _PhoneCountrySheetState extends State<_PhoneCountrySheet> {
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final digits = query.replaceAll('+', '');
+    final digits = normalizeAuthDigits(query).replaceAll('+', '');
     final countries = _countries
         .where(
           (country) =>

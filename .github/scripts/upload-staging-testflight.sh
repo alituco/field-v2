@@ -306,4 +306,6 @@ xcrun altool \
   2>&1 | tee "$artifact_path/upload.log"
 
 echo "Field Staging $build_name ($build_number) was accepted by App Store Connect."
-echo "Apple will process it, then TestFlight will distribute it to the '${TESTFLIGHT_INTERNAL_GROUP:-admins}' internal group."
+# An upload receipt alone does not confirm internal availability.
+node "$GITHUB_WORKSPACE/.github/scripts/staging-testflight-status.mjs" "$build_number" \
+  || echo "::warning::TestFlight availability check could not run."

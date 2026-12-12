@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:phone_numbers_parser/phone_numbers_parser.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_digits.dart';
 import 'auth_repository.dart';
 import 'date_of_birth.dart';
 import 'fieldrush_account.dart';
@@ -1587,6 +1588,7 @@ class _ReauthenticationDialogState extends State<_ReauthenticationDialog> {
             controller: _code,
             keyboardType: TextInputType.number,
             inputFormatters: [
+              const AuthDigitFormatter(),
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
             ],
@@ -1708,6 +1710,7 @@ class _ChangePhoneDialogState extends State<_ChangePhoneDialog> {
             controller: _code,
             keyboardType: TextInputType.number,
             inputFormatters: [
+              const AuthDigitFormatter(),
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
             ],
@@ -1941,6 +1944,7 @@ class _EmailVerificationDialogState extends State<_EmailVerificationDialog>
               autofillHints: const [AutofillHints.oneTimeCode],
               onSubmitted: (_) => _submit(),
               inputFormatters: [
+                const AuthDigitFormatter(),
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(6),
               ],

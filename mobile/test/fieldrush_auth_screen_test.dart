@@ -76,7 +76,7 @@ void main() {
             key: const Key('fieldrush-auth-screenshot'),
             child: FieldrushSignupNotifications(
               cityId: 'bahrain',
-              answer: (_) async {},
+              answer: (_, _) async => true,
               onDone: () {},
             ),
           ),
@@ -112,6 +112,12 @@ void main() {
       normalizeFieldrushPhone('3333 3333', country: IsoCode.BH),
       '+97333333333',
     );
+    expect(
+      normalizeFieldrushPhone('٣۳٣۳ ٣۳٣۳', country: IsoCode.BH),
+      '+97333333333',
+    );
+    expect(normalizeFieldrushPhone('+٩۷٣ ۳٣3۳-۳٣٣3'), '+97333333333');
+    expect(normalizeFieldrushPhone('+٩٧٣ ٣٣x٣ ٣٣٣٣'), isNull);
     expect(normalizeFieldrushPhone('123'), isNull);
     expect(normalizeFieldrushPhone('not a phone'), isNull);
   });
@@ -166,6 +172,35 @@ void main() {
       variant: TargetPlatformVariant.only(platform),
     );
   }
+
+  testWidgets(
+    'Bahrain login accepts both Arabic digit ranges and keeps leading OTP zeros',
+    (tester) async {
+      final repo = _AccountRepository();
+      await _pump(tester, repo);
+      await _tap(tester, 'fieldrush-log-in');
+      await _tap(tester, 'fieldrush-country-picker');
+      await tester.enterText(
+        find.byKey(const Key('fieldrush-phone-country-search')),
+        '+٩۷٣',
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, 'fieldrush-phone-country-BH');
+      await tester.enterText(
+        find.byKey(const Key('fieldrush-phone')),
+        '٣٣۳۳ 3٣۳٣',
+      );
+      await _tap(tester, 'fieldrush-continue');
+      expect(repo.sentPhones, ['+97333333333']);
+      await tester.enterText(find.byKey(const Key('fieldrush-code')), '٠۱٢۳٤');
+      await _tap(tester, 'fieldrush-continue');
+      expect(repo.verifiedCodes, isEmpty);
+      await tester.enterText(find.byKey(const Key('fieldrush-code')), '٠۱٢۳٤۵');
+      await _tap(tester, 'fieldrush-continue');
+      expect(repo.verifiedCodes, ['012345']);
+      await _dispose(tester);
+    },
+  );
 
   testWidgets(
     'invalid phone does not send OTP and provider errors are visible',
