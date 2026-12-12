@@ -82,6 +82,14 @@ function signingEnv(root) {
   };
 }
 
+const androidPush = {
+  PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED: 'true',
+  PUSH_FIREBASE_PROJECT_ID: 'fieldrush-production',
+  PUSH_FIREBASE_SENDER_ID: '399491660668',
+  PUSH_FIREBASE_ANDROID_APP_ID: '1:399491660668:android:abc123',
+  PUSH_FIREBASE_ANDROID_API_KEY: 'AIza' + 'Z'.repeat(35),
+};
+
 test('preflight rejects wrong targets, server keys and unsafe credentials before invoking native tools', t => {
   const root = mkdtempSync(path.join(tmpdir(), 'field-android-inputs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -90,7 +98,7 @@ test('preflight rejects wrong targets, server keys and unsafe credentials before
     encoding: 'utf8', env: { ...env, ...changes }, timeout: 5000,
   });
   const jwt = (role, ref = 'zjsjuuhborxrlmdcpvlj') => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role, ref })).toString('base64url')}.fixture`;
-  for (const valid of [{}, { ANDROID_UPLOAD_CERTIFICATE_SHA256: digest(fixtureCertificate).match(/../g).join(':').toUpperCase() },
+  for (const valid of [{}, androidPush, { ANDROID_UPLOAD_CERTIFICATE_SHA256: digest(fixtureCertificate).match(/../g).join(':').toUpperCase() },
     { SUPABASE_PUBLISHABLE_KEY: jwt('anon') }]) assert.equal(invoke(valid).status, 0);
   for (const invalid of [
     { GITHUB_REF: 'refs/heads/staging' }, { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REPOSITORY: 'other/repo' },
@@ -102,7 +110,12 @@ test('preflight rejects wrong targets, server keys and unsafe credentials before
     { ANDROID_UPLOAD_KEYSTORE_BASE64: '' }, { ANDROID_UPLOAD_KEYSTORE_BASE64: '!not-base64' },
     { ANDROID_UPLOAD_KEY_PASSWORD: '' }, { ANDROID_UPLOAD_STORE_PASSWORD: 'fixture-store-password\nsecond-line' },
     { ANDROID_UPLOAD_CERTIFICATE_SHA256: 'bad' }, { ANDROID_UPLOAD_KEY_ALIAS: '../bad' },
-    { PRODUCTION_EMAIL_DELIVERY_ENABLED: 'yes' }, { PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED: 'true' },
+    { PRODUCTION_EMAIL_DELIVERY_ENABLED: 'yes' }, { PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED: 'yes' },
+    { ...androidPush, PUSH_FIREBASE_PROJECT_ID: 'fieldrush-1cfe5' },
+    { ...androidPush, PUSH_FIREBASE_ANDROID_APP_ID: '1:399491660668:ios:aa' },
+    { ...androidPush, PUSH_FIREBASE_ANDROID_APP_ID: '1:756208653017:android:abc' },
+    { ...androidPush, PUSH_FIREBASE_SENDER_ID: '756208653017' },
+    { ...androidPush, PUSH_FIREBASE_ANDROID_API_KEY: '' },
     { GITHUB_RUN_NUMBER: '21000000' }, { GITHUB_RUN_ATTEMPT: '100' }, { RUNNER_ENVIRONMENT: 'self-hosted' },
   ]) {
     const result = invoke(invalid);
@@ -133,7 +146,8 @@ test('protected Android workflow cannot publish and exposes signing keys only to
   assert.match(build, /bundletool_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29/);
   assert.match(build, /--dart-define=FIELD_E2E_PAYMENT_BYPASS=false/);
   assert.match(build, /--dart-define=DEV=false --dart-define=PROFILE_SWITCHER_ENABLED=false/);
-  assert.match(build, /--dart-define=PUSH_NOTIFICATIONS_ENABLED=false/);
+  assert.match(build, /--dart-define=PUSH_NOTIFICATIONS_ENABLED=\$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED/);
+  assert.match(workflow, /PUSH_FIREBASE_ANDROID_API_KEY: \$\{\{ vars\.PUSH_FIREBASE_ANDROID_API_KEY \}\}/);
   assert.doesNotMatch(build, /GOOGLE_AUTH_ENABLED|GOOGLE_PAY_ENABLED|--dart-define=.*(?:SERVICE_ROLE|SECRET_KEY)/);
 });
 
@@ -164,7 +178,14 @@ if(command==='keytool'){
  else console.log(hash(fs.readFileSync(args[0]))+'  '+args[0]);
 }else if(command==='curl')fs.writeFileSync(option('--output'),'fixture-tool');
 else if(command==='flutter'){
- if(args[0]==='build'){const file=path.join(process.cwd(),'build/app/outputs/bundle/productionRelease/app-production-release.aab');fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'fixture-bundle');}
+ if(args[0]==='build'){
+  if (scenario === 'success') {
+    if (flag('--dart-define=PUSH_NOTIFICATIONS_ENABLED') !== 'true' ||
+        flag('--dart-define=PUSH_FIREBASE_ANDROID_PACKAGE_ID') !== 'gg.fieldrush.app' ||
+        flag('--dart-define=PUSH_FIREBASE_API_KEY') !== process.env.PUSH_FIREBASE_ANDROID_API_KEY ||
+        flag('--dart-define=PUSH_FIREBASE_ANDROID_APP_ID') !== process.env.PUSH_FIREBASE_ANDROID_APP_ID) process.exit(92);
+  } else if (!args.includes('--dart-define=PUSH_NOTIFICATIONS_ENABLED=false') || args.some(a => a.startsWith('--dart-define=PUSH_FIREBASE_'))) process.exit(93);
+  const file=path.join(process.cwd(),'build/app/outputs/bundle/productionRelease/app-production-release.aab');fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'fixture-bundle');}
 }else if(command==='jarsigner'){if(scenario==='bad-bundle-signature'){console.error('fixture failure '+process.env.ANDROID_UPLOAD_STORE_PASSWORD+' '+process.env.ANDROID_UPLOAD_KEY_PASSWORD+' ::warning::fixture');process.exit(1);}}
 else if(command==='java'){
  if(args[2]==='dump')console.log(args[3]==='manifest'?'<manifest/>':'{}');
@@ -180,7 +201,7 @@ else if(command!=='sdkmanager')process.exit(99);
     const result = spawnSync('/bin/bash', [script], {
       encoding: 'utf8', timeout: 20000,
       env: { ...signingEnv(temp), GITHUB_WORKSPACE: workspace, ANDROID_HOME: path.join(folder, 'sdk'),
-        PATH: `${bin}:${process.env.PATH}`, TEST_SCENARIO: scenario, TEST_COMMANDS: commands },
+        PATH: `${bin}:${process.env.PATH}`, ...(scenario === "success" ? androidPush : {}), TEST_SCENARIO: scenario, TEST_COMMANDS: commands },
     });
     assert.equal(result.status === 0, scenario === 'success', `${scenario}: ${result.stdout}${result.stderr}`);
     assert.doesNotMatch(result.stdout + result.stderr, /fixture-store-password|fixture-key-password/);

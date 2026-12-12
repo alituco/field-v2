@@ -31,8 +31,22 @@ done
 [[ "$STRIPE_PUBLISHABLE_KEY" == pk_live_* ]] || fail "Production requires a live Stripe publishable key."
 [[ "$PRODUCTION_EMAIL_DELIVERY_ENABLED" == true || "$PRODUCTION_EMAIL_DELIVERY_ENABLED" == false ]] \
   || fail "Production email delivery must be explicitly true or false."
-[[ "$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED" == false ]] \
-  || fail "Android push must remain off until its separate production qualification."
+[[ "$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED" == true || "$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED" == false ]] \
+  || fail "Production Android push must be explicitly true or false."
+push_defines=("--dart-define=PUSH_NOTIFICATIONS_ENABLED=$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED")
+if [[ "$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED" == true ]]; then
+  [[ "${PUSH_FIREBASE_PROJECT_ID:-}" == fieldrush-production && "${PUSH_FIREBASE_SENDER_ID:-}" == 399491660668 ]] \
+    || fail "Android push requires the production Firebase project."
+  [[ "${PUSH_FIREBASE_ANDROID_APP_ID:-}" =~ ^1:399491660668:android:[a-f0-9]+$ && "${PUSH_FIREBASE_ANDROID_API_KEY:-}" =~ ^AIza[A-Za-z0-9_-]{35}$ ]] \
+    || fail "Android push requires the matching public Android app ID and client key."
+  push_defines+=(
+    "--dart-define=PUSH_FIREBASE_PROJECT_ID=$PUSH_FIREBASE_PROJECT_ID"
+    "--dart-define=PUSH_FIREBASE_SENDER_ID=$PUSH_FIREBASE_SENDER_ID"
+    "--dart-define=PUSH_FIREBASE_ANDROID_APP_ID=$PUSH_FIREBASE_ANDROID_APP_ID"
+    "--dart-define=PUSH_FIREBASE_ANDROID_PACKAGE_ID=$ANDROID_PRODUCTION_PACKAGE_ID"
+    "--dart-define=PUSH_FIREBASE_API_KEY=$PUSH_FIREBASE_ANDROID_API_KEY"
+  )
+fi
 [[ "$ANDROID_UPLOAD_KEY_ALIAS" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]] \
   || fail "Invalid Android signing alias or source revision."
 
@@ -98,7 +112,7 @@ try:
         text = source.read().decode('utf8', errors='replace')
     secrets = set()
     for name, value in os.environ.items():
-        if value and re.search(r'PASSWORD|TOKEN|SECRET|PRIVATE|KEYSTORE|KEY_ALIAS|PUBLISHABLE_KEY', name):
+        if value and re.search(r'PASSWORD|TOKEN|SECRET|PRIVATE|KEYSTORE|KEY_ALIAS|PUBLISHABLE_KEY|FIREBASE_ANDROID_API_KEY', name):
             secrets.update((value, quote(value, safe=''), json.dumps(value)[1:-1], base64.b64encode(value.encode()).decode()))
     for value in sorted(secrets, key=len, reverse=True):
         text = text.replace(value, '[REDACTED]')
@@ -168,7 +182,7 @@ private_command 'Production Android bundle build' flutter build appbundle --rele
   --dart-define=DEV=false --dart-define=PROFILE_SWITCHER_ENABLED=false \
   --dart-define=FIELD_E2E_PAYMENT_BYPASS=false \
   --dart-define=EMAIL_DELIVERY_ENABLED="$PRODUCTION_EMAIL_DELIVERY_ENABLED" \
-  --dart-define=PUSH_NOTIFICATIONS_ENABLED=false
+  "${push_defines[@]}"
 [[ -s "$bundle_path" ]] || fail "The production App Bundle was not produced."
 
 private_command 'App Bundle signature verification' jarsigner -verify -strict \

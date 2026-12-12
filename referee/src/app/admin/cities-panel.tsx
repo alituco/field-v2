@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import type { AdminCity } from "@/lib/admin-cities";
 import { cancellationDraft, cancellationError, readCancellationDraft, SoloCancellationFields } from "./solo-cancellation-fields";
+import { AnnouncementComposer } from "./announcement-composer";
 import styles from "./fields-panel.module.css";
 
 async function cityRequest<T>(token: string, path: string, init?: RequestInit): Promise<T> {
@@ -14,7 +15,8 @@ async function cityRequest<T>(token: string, path: string, init?: RequestInit): 
   return payload as T;
 }
 
-export function CitiesPanel({ accessToken, refreshKey }: { accessToken: string; refreshKey: number }) {
+export function CitiesPanel({ accessToken, refreshKey, adminId }: { accessToken: string; refreshKey: number; adminId: string | null }) {
+  const [composing, setComposing] = useState(false);
   const [cities, setCities] = useState<AdminCity[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<AdminCity | "new" | null>(null);
@@ -28,12 +30,20 @@ export function CitiesPanel({ accessToken, refreshKey }: { accessToken: string; 
   }, [accessToken]);
   useEffect(() => { void load(); }, [load, refreshKey]);
 
+  if (composing && adminId) return <AnnouncementComposer accessToken={accessToken} adminId={adminId} cities={cities}
+    onClose={(message) => { setComposing(false); setNotice(message ?? null); }} />;
+
   if (editing) return <CityEditor key={editing === "new" ? "new" : editing.id} accessToken={accessToken}
     city={editing === "new" ? null : editing} existingIds={cities.map((city) => city.id)} onCancel={() => setEditing(null)}
     onSaved={(city) => { setEditing(null); setNotice(`${city.displayName} saved. Existing games and earned rankings are unchanged.`); void load(); }} />;
 
   return <div className={styles.stack}>
-    <section className={styles.intro}><div><span className="admin-eyebrow">Where Fieldrush plays</span><h2>One city. One community.</h2><p>Manage the cities players can choose. Fields belong to a competition city even when their street address is in a nearby town.</p></div><button className="admin-primary-button" type="button" onClick={() => setEditing("new")}>+ Add a city</button></section>
+    <section className={styles.intro}><div><span className="admin-eyebrow">Where Fieldrush plays</span><h2>One city. One community.</h2><p>Manage the cities players can choose. Fields belong to a competition city even when their street address is in a nearby town.</p></div>
+      <div className={styles.toolbar}>
+        <button className="admin-primary-button" type="button" onClick={() => setEditing("new")}>+ Add a city</button>
+        {adminId && <button className="admin-secondary-button" type="button" disabled={loading || Boolean(error)} onClick={() => setComposing(true)}>New announcement</button>}
+      </div>
+    </section>
     <div className={styles.help}>A player’s preferred city controls game discovery. Their season ranking city is earned from the most games played across both positions; a tie uses their latest played game. Changing a city here never transfers SR.</div>
     {error ? <div className="admin-banner danger" role="alert">{error}<button type="button" onClick={() => void load()}>Try again</button></div> : null}
     {notice ? <div className="admin-banner success" role="status">{notice}</div> : null}

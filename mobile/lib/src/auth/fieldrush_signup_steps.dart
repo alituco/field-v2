@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../markets/fieldrush_city.dart';
 import '../markets/fieldrush_city_repository.dart';
+import '../notifications/fieldrush_push.dart';
 import '../ui/field_loading.dart';
+import '../ui/fieldrush_toast.dart';
 import 'fieldrush_auth_theme.dart';
 
 enum _Phase {
@@ -380,7 +382,7 @@ class FieldrushSignupNotifications extends StatefulWidget {
   });
 
   final String cityId;
-  final Future<void> Function(bool allow) answer;
+  final Future<bool> Function(bool allow, Set<SignupAlert> extras) answer;
   final VoidCallback onDone;
 
   @override
@@ -390,12 +392,23 @@ class FieldrushSignupNotifications extends StatefulWidget {
 
 class _SignupNotificationsState extends State<FieldrushSignupNotifications> {
   bool busy = false;
+  final _extras = <SignupAlert>{};
 
   Future<void> _respond(bool allow) async {
     if (busy) return;
     setState(() => busy = true);
     try {
-      await widget.answer(allow);
+      final saved = await widget.answer(
+        allow,
+        allow ? Set.unmodifiable(_extras) : const {},
+      );
+      if (mounted && allow && !saved) {
+        showFieldrushToast(
+          context,
+          'Check your notification choices in You → Notifications.',
+          duration: const Duration(seconds: 5),
+        );
+      }
     } finally {
       if (mounted) widget.onDone();
     }
@@ -403,25 +416,27 @@ class _SignupNotificationsState extends State<FieldrushSignupNotifications> {
 
   @override
   Widget build(BuildContext context) {
-    final bahrain = widget.cityId == 'bahrain';
+    final city = widget.cityId == 'bahrain' ? 'Bahrain' : 'Phoenix';
     final examples = [
-      (
-        'A spot just opened',
-        'Sat 8:30 PM at ${bahrain ? 'TFA, Saar' : 'Reach 11'}. Grab it before it’s gone.',
-        'now',
-      ),
-      ('Kickoff in 2 hours', 'Check in by 8:20 PM. Pitch 2.', '6:30 PM'),
+      ('Check in by 8:15 PM', 'Your game starts at 8:30 PM on Pitch 2.', 'now'),
       ('You’re on White', 'Teams are set for tonight’s game.', '5:30 PM'),
-      ('Kickoff moved to 9:00 PM', 'Same pitch. Your spot is safe.', 'Thu'),
       (
-        'You’re #12 in ${bahrain ? 'Bahrain' : 'Phoenix'}',
-        'Up 4 places this week. #46 worldwide.',
+        'You’re #12 in $city',
+        'You moved up 4 places in the Outfield rankings.',
         'Mon',
       ),
+    ];
+    final options = [
+      (SignupAlert.openSpots, 'Open spots', 'When a spot opens up in $city.'),
       (
-        'Your replay is ready',
-        'Watch Saturday’s game and your highlights.',
-        'Sun',
+        SignupAlert.replaysReady,
+        'Replays',
+        'When your game is ready to watch.',
+      ),
+      (
+        SignupAlert.newsAndOffers,
+        'News & offers',
+        'Fieldrush announcements and promotions.',
       ),
     ];
     return Theme(
@@ -435,7 +450,8 @@ class _SignupNotificationsState extends State<FieldrushSignupNotifications> {
           child: _SignupLayout(
             icon: Icons.notifications_none_rounded,
             title: 'Don’t miss\na spot',
-            subtitle: 'Here’s what we’ll send you.',
+            subtitle:
+                'Get reminders, team assignments, cancellation notices, party invites and rank updates.',
             content: [
               for (final example in examples)
                 Container(
@@ -486,6 +502,59 @@ class _SignupNotificationsState extends State<FieldrushSignupNotifications> {
                     ],
                   ),
                 ),
+              const SizedBox(height: 10),
+              const Text(
+                'Optional alerts',
+                style: TextStyle(
+                  fontFamily: 'Outfit',
+                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Material(
+                color: Colors.white,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(color: FieldrushAuthTheme.border),
+                ),
+                child: Column(
+                  children: [
+                    for (final (alert, title, detail) in options) ...[
+                      if (alert != options.first.$1)
+                        const Divider(
+                          height: 1,
+                          color: FieldrushAuthTheme.border,
+                        ),
+                      SwitchListTile.adaptive(
+                        key: Key('fieldrush-signup-${alert.name}'),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ),
+                        title: Text(
+                          title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Text(detail, style: _caption),
+                        value: _extras.contains(alert),
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() {
+                                if (value) {
+                                  _extras.add(alert);
+                                } else {
+                                  _extras.remove(alert);
+                                }
+                              }),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
             actions: [
               FilledButton(

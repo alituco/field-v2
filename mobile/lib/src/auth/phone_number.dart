@@ -1,5 +1,9 @@
+import 'auth_digits.dart';
+
 String normalizePhoneNumber(String input) {
-  final compact = input.trim().replaceAll(RegExp(r'[\s().-]'), '');
+  final compact = normalizeAuthDigits(
+    input.trim(),
+  ).replaceAll(RegExp(r'[\s().-]'), '');
 
   if (compact.startsWith('+')) {
     return compact;

@@ -1071,7 +1071,7 @@ export default function AdminPage() {
               }
             />
           ) : section === "cities" ? (
-            <CitiesPanel accessToken={accessToken} refreshKey={citiesRefreshKey} />
+            <CitiesPanel key={me?.profileId} adminId={me?.role === "admin" ? me.profileId : null} accessToken={accessToken} refreshKey={citiesRefreshKey} />
           ) : section === "seasons" ? (
             <SeasonsPanel accessToken={accessToken} refreshKey={seasonsRefreshKey} />
           ) : section === "referrals" ? (

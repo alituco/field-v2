@@ -209,7 +209,7 @@ test("push delivery has mandatory isolated, provider-stub and full-schema checks
 
 test("audited containment has mandatory goal, clan, replacement and recovery regressions", () => {
   const source = job("database");
-  for (const file of ["verify_atomic_solo_goals.sql", "verify_clan_write_containment.sql", "verify_replacement_notifications.sql", "verify_push_priority.sql", "verify_legacy_solo_resume.sql", "verify_audited_early_match_injuries.sql"]) {
+  for (const file of ["verify_atomic_solo_goals.sql", "verify_clan_write_containment.sql", "verify_replacement_notifications.sql", "verify_optional_player_push.sql", "verify_push_priority.sql", "verify_legacy_solo_resume.sql", "verify_audited_early_match_injuries.sql"]) {
     const check = stepContaining(source, `<supabase/scripts/${file}`);
     assert.match(check, /set -euo pipefail/);
     assert.match(check, /ON_ERROR_STOP=1/);

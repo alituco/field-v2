@@ -176,6 +176,15 @@ class PushBindingClock {
   }
 }
 
+enum SignupAlert {
+  openSpots('open_spots'),
+  replaysReady('replays_ready'),
+  newsAndOffers('news_and_offers');
+
+  const SignupAlert(this.key);
+  final String key;
+}
+
 class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
   FieldrushPush._();
   static final instance = FieldrushPush._();
@@ -388,15 +397,49 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
 
   /// A skipped signup offer is a choice too. Keep the explicit retry in
   /// Settings, but never immediately ask again on the first booking.
-  Future<void> answerSignupOffer(String owner, {required bool allow}) async {
-    if (!canOfferSignup(owner)) return;
+  Future<bool> answerSignupOffer(
+    String owner, {
+    required bool allow,
+    Set<SignupAlert> extras = const {},
+  }) async {
+    if (!canOfferSignup(owner)) return !allow;
+    final epoch = _consentEpoch;
+    bool sameOwner() =>
+        epoch == _consentEpoch &&
+        !_loggingOut &&
+        _client?.auth.currentUser?.id == owner;
     try {
       await _storage!.setBool('push.booking_prompt.$owner', true);
-      if (allow && _client?.auth.currentUser?.id == owner && !_loggingOut) {
-        await enableOnThisPhone();
+      if (!allow) return true;
+      if (!sameOwner()) return false;
+      await enableOnThisPhone();
+      if (!sameOwner() ||
+          _storage!.getBool('push.opted_in') != true ||
+          _storage!.getString('push.opted_in.user_id') != owner) {
+        return false;
       }
+      if (extras.isNotEmpty) {
+        // This owner-checked RPC only turns on explicit choices. Saving an
+        // entire default profile here could overwrite existing preferences.
+        final result = await _client!
+            .rpc(
+              'opt_in_signup_notifications',
+              params: {
+                'owner_id': owner,
+                for (final alert in SignupAlert.values)
+                  alert.key: extras.contains(alert),
+              },
+            )
+            .timeout(const Duration(seconds: 8));
+        final saved = result is Map ? result['notifications'] : null;
+        if (saved is! Map || extras.any((alert) => saved[alert.key] != true)) {
+          return false;
+        }
+      }
+      return sameOwner() && _registered;
     } catch (_) {
-      // Signup succeeded even when this device cannot store push preferences.
+      // Notification setup is optional. Never block a completed signup.
+      return false;
     }
   }
 
@@ -479,6 +522,23 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // Only reuse a server-acknowledged version for this exact opted-in owner,
+  // installation and Firebase project. A newer clock tick (e.g. revocation)
+  // automatically invalidates the record. Never store a provider token.
+  String _bindingIdentity(String owner, int version) =>
+      '$_installationId:$_projectId:${defaultTargetPlatform.name}:$owner:$version';
+
+  void _restoreBinding(String owner) {
+    if (_bindingUser != null) return;
+    final version = _storage!.getInt('push.binding.version') ?? 0;
+    if (version > 0 &&
+        _storage!.getString('push.binding.active') ==
+            _bindingIdentity(owner, version)) {
+      _bindingUser = owner;
+      _bindingVersion = version;
+    }
+  }
+
   Future<void> _synchronize() async {
     if (!_configured || _loggingOut) return;
     final generation = ++_generation;
@@ -518,6 +578,7 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
         return;
       }
+      _restoreBinding(userId);
       final permission = await _messaging!.getNotificationSettings();
       if (!_isCurrent(generation, userId)) return;
       if (permission.authorizationStatus != AuthorizationStatus.authorized &&
@@ -583,14 +644,22 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
           )
           .timeout(const Duration(seconds: 8));
       if (!_isCurrent(generation, userId)) return;
+      final identity = _bindingIdentity(userId, _bindingVersion);
+      if (_storage!.getString('push.binding.active') != identity) {
+        await _storage!.setString('push.binding.active', identity);
+        if (!_isCurrent(generation, userId)) return;
+      }
       _registered = true;
       status = 'Phone notifications are enabled on this device.';
       notifyListeners();
-    } catch (_) {
-      if (_propagateErrorsForTesting) rethrow;
+    } catch (error) {
       if (_isCurrent(generation, userId)) {
-        // A response may be lost after the server accepted a revocation.
-        // Retry with a fresh version rather than resurrecting that binding.
+        // A stale or revoked server binding must rotate on retry. Keep the
+        // last acknowledged version across ordinary connectivity failures.
+        if (error is PostgrestException && error.code == '40001') {
+          await _storage!.remove('push.binding.active');
+          if (!_isCurrent(generation, userId)) return;
+        }
         _bindingUser = null;
         _bindingVersion = 0;
         _registered = false;
@@ -598,6 +667,7 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
             'Could not register phone notifications. Try again; Activity remains available.';
         notifyListeners();
       }
+      if (_propagateErrorsForTesting) rethrow;
     }
   }
 
@@ -730,6 +800,7 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (revoked && deleted) {
       try {
+        await _storage!.remove('push.binding.active');
         await _storage!.remove('push.cleanup.user_id');
         await _storage!.setBool('push.cleanup.pending', false);
         _pendingCleanup = false;

@@ -210,6 +210,15 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('AUTHENTICATED APP'), findsNothing);
         expect(push.choices, isEmpty);
+        for (final option in SignupAlert.values) {
+          final toggle = find.byKey(Key('fieldrush-signup-${option.name}'));
+          expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+          if (option != SignupAlert.replaysReady) {
+            await tester.ensureVisible(toggle);
+            await tester.tap(toggle);
+            await tester.pumpAndSettle();
+          }
+        }
         final answer = find.byKey(
           Key(
             accept
@@ -221,6 +230,10 @@ void main() {
         await tester.tap(answer);
         await tester.pumpAndSettle();
         expect(push.choices, [accept]);
+        expect(
+          push.selected.single,
+          accept ? {SignupAlert.newsAndOffers, SignupAlert.openSpots} : isEmpty,
+        );
         expect(find.text('AUTHENTICATED APP'), findsOneWidget);
         auth.signIn();
         await tester.pumpAndSettle();
@@ -1077,10 +1090,18 @@ class _SignupPush extends Fake implements FieldrushPush {
   @override
   bool canOfferSignup(String owner) => owner == 'player-a';
   @override
-  Future<void> answerSignupOffer(String owner, {required bool allow}) async {
+  Future<bool> answerSignupOffer(
+    String owner, {
+    required bool allow,
+    Set<SignupAlert> extras = const {},
+  }) async {
     expect(owner, 'player-a');
     choices.add(allow);
+    selected.add(extras);
+    return true;
   }
+
+  final selected = <Set<SignupAlert>>[];
 }
 
 class _Moderation extends Fake implements ModerationRepository {

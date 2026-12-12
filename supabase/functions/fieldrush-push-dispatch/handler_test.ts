@@ -444,10 +444,46 @@ Deno.test("expired notices never reach FCM and long-lived notices have at most o
   equal(message.apns.headers["apns-expiration"], String(now / 1000 + 3600));
 });
 
+Deno.test("player alerts deliver only the approved preview and receipt ID on both platforms", async () => {
+  for (
+    const type of [
+      "GAME_REMINDER",
+      "SOLO_TEAM_READY",
+      "SOLO_TEAM_CHANGED",
+      "SOLO_GAME_CANCELLED",
+      "OPEN_QUEUE_PARTY_INVITE",
+      "OPEN_QUEUE_REPLACEMENT_AVAILABLE",
+      "LADDER_MOVE",
+      "REPLAY_READY",
+      "NEWS_AND_OFFERS",
+    ]
+  ) {
+    for (const platform of ["ios", "android"]) {
+      const test = fixture({
+        payload: approvedPayload({
+          platform,
+          notification_type: type,
+          title: "Fieldrush",
+          body: "Your update is ready.",
+          reason: "Private staff note",
+          recipient_profile_id: "private",
+        }),
+      });
+      equal((await (await test.run()).json()).providerAccepted, 1);
+      const message = JSON.parse(test.sends[0].init.body as string).message;
+      equal(message.data, { notification_id: notificationId });
+      equal(message.notification, {
+        title: "Fieldrush",
+        body: "Your update is ready.",
+      });
+    }
+  }
+});
+
 Deno.test("unapproved types, malformed preview text and invalid deadlines fail closed", async () => {
   for (
     const override of [
-      { notification_type: "NEWS_AND_OFFERS" },
+      { notification_type: "UNSUPPORTED_MARKETING" },
       { notification_type: "FORGED_PLAYER_EVENT" },
       { preview_version: 2 },
       { title: "" },
