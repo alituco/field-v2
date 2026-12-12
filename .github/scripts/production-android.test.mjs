@@ -78,12 +78,12 @@ function signingEnv(root) {
     ANDROID_UPLOAD_KEY_ALIAS: 'fixture-upload', ANDROID_UPLOAD_CERTIFICATE_SHA256: digest(fixtureCertificate),
     SUPABASE_URL: 'https://zjsjuuhborxrlmdcpvlj.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
     STRIPE_PUBLISHABLE_KEY: 'pk_live_fixture', PRODUCTION_EMAIL_DELIVERY_ENABLED: 'true',
-    PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED: 'false',
+    PRODUCTION_ANDROID_FCM_ENABLED: 'false',
   };
 }
 
 const androidPush = {
-  PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED: 'true',
+  PRODUCTION_ANDROID_FCM_ENABLED: 'true',
   PUSH_FIREBASE_PROJECT_ID: 'fieldrush-production',
   PUSH_FIREBASE_SENDER_ID: '399491660668',
   PUSH_FIREBASE_ANDROID_APP_ID: '1:399491660668:android:abc123',
@@ -110,7 +110,7 @@ test('preflight rejects wrong targets, server keys and unsafe credentials before
     { ANDROID_UPLOAD_KEYSTORE_BASE64: '' }, { ANDROID_UPLOAD_KEYSTORE_BASE64: '!not-base64' },
     { ANDROID_UPLOAD_KEY_PASSWORD: '' }, { ANDROID_UPLOAD_STORE_PASSWORD: 'fixture-store-password\nsecond-line' },
     { ANDROID_UPLOAD_CERTIFICATE_SHA256: 'bad' }, { ANDROID_UPLOAD_KEY_ALIAS: '../bad' },
-    { PRODUCTION_EMAIL_DELIVERY_ENABLED: 'yes' }, { PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED: 'yes' },
+    { PRODUCTION_EMAIL_DELIVERY_ENABLED: 'yes' }, { PRODUCTION_ANDROID_FCM_ENABLED: 'yes' },
     { ...androidPush, PUSH_FIREBASE_PROJECT_ID: 'fieldrush-1cfe5' },
     { ...androidPush, PUSH_FIREBASE_ANDROID_APP_ID: '1:399491660668:ios:aa' },
     { ...androidPush, PUSH_FIREBASE_ANDROID_APP_ID: '1:756208653017:android:abc' },
@@ -146,7 +146,9 @@ test('protected Android workflow cannot publish and exposes signing keys only to
   assert.match(build, /bundletool_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29/);
   assert.match(build, /--dart-define=FIELD_E2E_PAYMENT_BYPASS=false/);
   assert.match(build, /--dart-define=DEV=false --dart-define=PROFILE_SWITCHER_ENABLED=false/);
-  assert.match(build, /--dart-define=PUSH_NOTIFICATIONS_ENABLED=\$PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED/);
+  assert.match(build, /--dart-define=PUSH_NOTIFICATIONS_ENABLED=\$PRODUCTION_ANDROID_FCM_ENABLED/);
+  assert.match(workflow, /vars\.PRODUCTION_ANDROID_FCM_ENABLED/);
+  assert.doesNotMatch(workflow, /vars\.PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED/);
   assert.match(workflow, /PUSH_FIREBASE_ANDROID_API_KEY: \$\{\{ vars\.PUSH_FIREBASE_ANDROID_API_KEY \}\}/);
   assert.doesNotMatch(build, /GOOGLE_AUTH_ENABLED|GOOGLE_PAY_ENABLED|--dart-define=.*(?:SERVICE_ROLE|SECRET_KEY)/);
 });

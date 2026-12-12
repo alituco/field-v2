@@ -28,7 +28,7 @@ Set these public environment variables:
 | --- | --- |
 | `ANDROID_PRODUCTION_PACKAGE_ID` | `gg.fieldrush.app` |
 | `ANDROID_UPLOAD_CERTIFICATE_SHA256` | SHA-256 of the upload certificate, 64 hex digits or colon-separated hex pairs |
-| `PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED` | `true` to include push on Android, `false` to build without it |
+| `PRODUCTION_ANDROID_FCM_ENABLED` | `true` to include push on Android, `false` to build without it |
 | `PUSH_FIREBASE_ANDROID_APP_ID` | Public Firebase Android registration ID for `gg.fieldrush.app` |
 | `PUSH_FIREBASE_ANDROID_API_KEY` | Public Android client key from the matching Firebase config |
 | `PUSH_FIREBASE_PROJECT_ID`, `PUSH_FIREBASE_SENDER_ID` | Shared production project and sender number |
@@ -96,7 +96,9 @@ Gateway integration and required screenshots, then test a signed release on a
 physical Android device. This document does not establish that approval was
 granted or rejected. See [Stripe's Android Google Pay setup](https://docs.stripe.com/google-pay?platform=android).
 
-The Android switch is independent of iOS. The build checks the production
+The Android switch is independent of iOS. This build uses
+`PRODUCTION_ANDROID_FCM_ENABLED` so that earlier releases, which require
+`PRODUCTION_ANDROID_PUSH_NOTIFICATIONS_ENABLED=false`, remain buildable. The build checks the production
 project, sender and Android registration before signing. It maps the Android
 key to the app’s public client setting and takes the package ID from the checked
 release identity. Verify opt-in, delivery, tap routing, account switching and
