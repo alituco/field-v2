@@ -350,6 +350,7 @@ class _FieldrushYouScreenState extends State<FieldrushYouScreen> {
   }
 
   String get _cityLabel {
+    if (_account?.preferredCityId == 'bahrain') return 'Bahrain';
     final city = _account?.homeCity?.trim();
     if (city != null && city.isNotEmpty) return city;
     return switch (_account?.rankingRegion ?? _profile?.playerRating?.region) {

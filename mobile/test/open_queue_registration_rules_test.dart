@@ -176,11 +176,11 @@ void main() {
     );
     expect(
       roleCapacityLabelForGames(OpenQueueRole.attacker, []),
-      '4 slots per team',
+      'Varies by game',
     );
     expect(
       roleCapacityLabelForGames(OpenQueueRole.defender, []),
-      '2 slots per team',
+      'Varies by game',
     );
     expect(OpenQueueRole.defender.matchCapacity, 6);
   });

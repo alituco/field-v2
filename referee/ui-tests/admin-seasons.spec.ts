@@ -21,7 +21,7 @@ async function mockAdmin(page: Page, failSave = false, liveGames = 0) {
     today: "2026-10-13", currentSeasonId: "s1",
     seasons: [
       makeSeason({ id: "s0", label: "Season 0", startsOn: "2026-06-01", endsOn: "2026-09-30", editable: false, publishedRewardsLocked: true, lifecycle: "ENDED", visible: true, canChangeEnd: false }),
-      makeSeason({ id: "s1", label: "Season 1", startsOn: "2026-10-01", endsOn: "2026-12-31", editable: false, lifecycle: "ACTIVE", visible: true, canHide: false, unfinishedGames: 1, liveGames, gamesPlayed: 12, rankedPlayers: 18, placementPlayers: 4, readiness: [{ code: "missing-rewards", message: "Phoenix keeper rewards are unpublished.", blocking: false }] }),
+      makeSeason({ id: "s1", label: "Season 1", startsOn: "2026-10-01", endsOn: "2026-12-31", editable: false, lifecycle: "ACTIVE", visible: true, canHide: false, unfinishedGames: 1, liveGames, gamesPlayed: 12, rankedPlayers: 18, placementPlayers: 4, readiness: [{ code: "missing-rewards", message: "Some global role rewards are unpublished.", blocking: false }] }),
       makeSeason({ id: "s2", label: "Season 2", startsOn: "2027-01-01", endsOn: "2027-03-31", lifecycle: "SCHEDULED", visible: true }),
     ],
     cities: [
@@ -30,7 +30,7 @@ async function mockAdmin(page: Page, failSave = false, liveGames = 0) {
     ],
     rewards: [], audit: [],
   };
-  catalog.rewards = catalog.seasons.flatMap((season) => catalog.cities.flatMap((city) => (["OUTFIELD", "GOALKEEPER"] as const).map((track) => ({ seasonId: season.id, cityId: city.id, ratingTrack: track, currency: "USD" as const, firstPrizeCents: 15000, secondPrizeCents: 10000, thirdPrizeCents: 5000, status: season.id === "s0" ? "PUBLISHED" as const : "DRAFT" as const, revision: 1, publishedAt: season.id === "s0" ? "2026-06-01T00:00:00Z" : null }))));
+  catalog.rewards = catalog.seasons.flatMap((season) => (season.lifecycle === "ENDED" ? catalog.cities : [{ id: "global" }]).flatMap((city) => (["OUTFIELD", "GOALKEEPER"] as const).map((track) => ({ seasonId: season.id, cityId: city.id, ratingTrack: track, currency: "USD" as const, firstPrizeCents: 15000, secondPrizeCents: 10000, thirdPrizeCents: 5000, status: season.id === "s0" ? "PUBLISHED" as const : "DRAFT" as const, revision: 1, publishedAt: season.id === "s0" ? "2026-06-01T00:00:00Z" : null }))));
   await page.addInitScript(({ key, actor }) => localStorage.setItem(key, JSON.stringify({ access_token: "ui-test-token", refresh_token: "ui-test-refresh", token_type: "bearer", expires_at: 4102444800, user: { id: actor, aud: "authenticated", app_metadata: { fieldrush_account_type: "staff" } } })), { key: `fieldrush-staff-${project}-auth-v1`, actor });
   await page.route(`${supabaseUrl.origin}/**`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
   await page.route("**/api/referee/**", async (route) => {
@@ -128,7 +128,7 @@ test("failed prospective policy write preserves the reason and does not claim ac
   expect(writes).toHaveLength(1);
 });
 
-test("current city rewards save independently and publication locks the advertised amounts", async ({ page }, info) => {
+test("current global role rewards save independently and publication locks the advertised amounts", async ({ page }, info) => {
   const { writes } = await mockAdmin(page); await page.goto("/admin/seasons");
   await expect(page.getByRole("combobox", { name: "Season", exact: true })).toHaveValue("s1");
   await expect(page.getByLabel("Rated games for prizes")).toBeDisabled();
@@ -137,10 +137,10 @@ test("current city rewards save independently and publication locks the advertis
   await outfield.getByLabel("Outfield first place USD").fill("200.15");
   await outfield.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Reward draft saved" })).toBeVisible();
-  expect(writes[0]).toEqual({ path: "/api/referee/admin/seasons/s1/rewards/phoenix/OUTFIELD", body: { firstPrizeUsd: "200.15", secondPrizeUsd: "100.00", thirdPrizeUsd: "50.00", action: "SAVE", reason: null, expectedRevision: 1 } });
+  expect(writes[0]).toEqual({ path: "/api/referee/admin/seasons/s1/rewards/global/OUTFIELD", body: { firstPrizeUsd: "200.15", secondPrizeUsd: "100.00", thirdPrizeUsd: "50.00", action: "SAVE", reason: null, expectedRevision: 1 } });
   await expect(keeper.getByLabel("Keeper first place USD")).toHaveValue("150.00");
   await outfield.getByRole("button", { name: "Publish rewards" }).click();
-  await expect(outfield.getByRole("heading", { name: "Publish $350.15 for Phoenix outfield?" })).toBeVisible();
+  await expect(outfield.getByRole("heading", { name: "Publish $350.15 for Global outfield?" })).toBeVisible();
   expect(writes).toHaveLength(1);
   await outfield.getByRole("button", { name: "Confirm and publish" }).click();
   await expect(outfield.getByLabel("Outfield first place USD")).toBeDisabled();
@@ -150,24 +150,23 @@ test("current city rewards save independently and publication locks the advertis
   await page.screenshot({ path: info.outputPath("seasons-rewards-desktop.png"), fullPage: true });
 });
 
-test("future season qualification is configurable before publishing and each city is separate", async ({ page }) => {
+test("future season qualification and prizes are shared by every city", async ({ page }) => {
   const { writes } = await mockAdmin(page); await page.goto("/admin/seasons");
   await page.getByRole("combobox", { name: "Season", exact: true }).selectOption("s2");
   await page.getByLabel("Rated games for prizes").fill("4");
   await page.getByRole("button", { name: "Save season settings" }).click();
   await expect(page.getByText(/Players need 4 rated games/)).toBeVisible();
   expect(writes[0].body.minimumRatedGames).toBe(4);
-  await page.getByRole("combobox", { name: "City", exact: true }).selectOption("new-york");
+  await expect(page.getByRole("combobox", { name: "City", exact: true })).toHaveCount(0);
   const keeper = page.getByRole("form", { name: "Keeper rewards" });
   await keeper.getByLabel("Keeper first place USD").fill("75");
   await keeper.getByRole("button", { name: "Publish rewards" }).click();
   await expect(keeper.getByText(/locks the season start date and 4-game/)).toBeVisible();
   await keeper.getByRole("button", { name: "Confirm and publish" }).click();
   await expect(page.getByLabel("Rated games for prizes")).toBeDisabled();
-  expect(writes[1].path).toBe("/api/referee/admin/seasons/s2/rewards/new-york/GOALKEEPER");
-  await page.getByRole("combobox", { name: "City", exact: true }).selectOption("phoenix");
-  await expect(keeper.getByLabel("Keeper first place USD")).toHaveValue("150.00");
-  await expect(keeper.getByLabel("Keeper first place USD")).toBeEnabled();
+  expect(writes[1].path).toBe("/api/referee/admin/seasons/s2/rewards/global/GOALKEEPER");
+  await expect(keeper.getByLabel("Keeper first place USD")).toHaveValue("75.00");
+  await expect(keeper.getByLabel("Keeper first place USD")).toBeDisabled();
 });
 
 test("published corrections require a reason and leave a visible before/after trail", async ({ page }) => {

@@ -83,8 +83,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   bool _loadingMore = false;
   bool _clans = false;
   RatingTrack _track = RatingTrack.outfield;
-  String? _cityId = 'phoenix';
-  bool _scopeChosen = false;
+  String? _cityId;
+  LeaderboardSeason? _nextSeason;
+  FieldrushSeasonRewards? _globalPool;
   List<FieldrushCity> _cities = const [FieldrushCity.phoenix];
 
   @override
@@ -108,9 +109,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     if (players || oldWidget.activationTick != widget.activationTick) {
       if (players) _clans = false;
       _useCurrentSeason = players;
-      // Each visit starts in the player's city. Manual browsing remains intact
-      // while changing roles/seasons or refreshing within the Ranks screen.
-      _scopeChosen = false;
+      // Opening Ranks always starts on the shared ladder.
+      _cityId = null;
       _load();
     }
   }
@@ -163,6 +163,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       _placementError = null;
       _loadingPlacements = false;
       _rewards = null;
+      _globalPool = null;
       _rewardsError = null;
       _ratings = null;
     });
@@ -173,6 +174,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             .loadSeasons();
         if (!mounted || generation != _generation) return;
         _seasons = catalog.visibleSeasons;
+        _nextSeason = catalog.nextSeason;
         final current = catalog.currentSeason;
         _season = _useCurrentSeason || _lastActiveSeasonId != current.id
             ? current
@@ -201,22 +203,17 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         if (!mounted || generation != _generation) return;
         ratings = initial[0] as FieldrushPlayerRatings;
         _cities = initial[1] as List<FieldrushCity>;
-        if (!_scopeChosen) {
-          _cityId =
-              ratings.primaryCityId ?? ratings.preferredCityId ?? 'phoenix';
-          _scopeChosen = true;
-        }
       }
       FieldrushSeasonRewards? rewards;
       String? rewardsError;
       final rewardsFuture = () async {
-        if (repository is! SeasonRewardsRepository || _cityId == null) return;
+        if (repository is! SeasonRewardsRepository) return;
         try {
           rewards = await (repository as SeasonRewardsRepository)
               .loadSeasonRewards(
                 season: season,
                 track: _track,
-                cityId: _cityId!,
+                cityId: 'global',
               );
         } catch (error) {
           rewardsError = userFacingError(
@@ -286,7 +283,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         _placementTotal = placementPage?.totalCount ?? 0;
         _placementNextOffset = placementPage?.nextOffset;
         _placementError = placementError;
-        _rewards = rewards;
+        _globalPool = rewards;
+        _rewards = _cityId == null ? rewards : null;
         _rewardsError = rewardsError;
       });
     } catch (error) {
@@ -491,6 +489,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       season: _season,
       seasons: _seasons,
       rewards: _rewards,
+      globalPool: _globalPool,
+      nextSeason: _lastActiveSeasonId == _season.id ? _nextSeason : null,
       rewardsError: _rewardsError,
       onSeason: (season) {
         setState(() {
@@ -530,7 +530,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       onCity: (city) {
         setState(() {
           _cityId = city;
-          _scopeChosen = true;
         });
         _load();
       },

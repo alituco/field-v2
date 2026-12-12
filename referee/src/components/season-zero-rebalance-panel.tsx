@@ -90,7 +90,7 @@ export function SeasonZeroRebalancePanel({ fixture, accessToken, submitting, onS
     {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     {editing ? <form onSubmit={event => void save(event)} aria-label="Rebalance assigned teams">
-      <p className={styles.hint}>Select a swap or multiple moves, and assign every new slot. Record each checked-in player’s agreement when changing their existing team. The server checks {rules.configurable ? `at least ${rules.minimumPlayers} total and one to seven per side` : "five to seven per side"}, the saved formation, parties and current check-ins before applying the whole change.</p>
+      <p className={styles.hint}>Select a swap or multiple moves, and assign every new slot. Record each checked-in player’s agreement when changing their existing team. The server checks {rules.configurable ? `at least ${rules.minimumPlayers} total and 1–${rules.capacity / 2} per side` : "five to seven per side"}, the saved formation, parties and current check-ins before applying the whole change.</p>
       <div className={styles.playerList}>{players.map(player => {
         const moving = Boolean(targets[player.id] && targets[player.id] !== player.clanId);
         const present = presence(player.id);

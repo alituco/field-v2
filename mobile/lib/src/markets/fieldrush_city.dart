@@ -17,7 +17,9 @@ class FieldrushCity {
   final String timezone;
   final bool active;
 
-  String get label => state.isEmpty ? displayName : '$displayName, $state';
+  String get label => countryCode == 'BH' || state.isEmpty
+      ? displayName
+      : '$displayName, $state';
 
   factory FieldrushCity.fromJson(Map<String, dynamic> json) => FieldrushCity(
     id: json['id'] as String,
@@ -26,6 +28,14 @@ class FieldrushCity {
     countryCode: json['country_code'] as String? ?? '',
     timezone: json['timezone'] as String,
     active: json['active'] != false,
+  );
+
+  static const bahrain = FieldrushCity(
+    id: 'bahrain',
+    displayName: 'Bahrain',
+    state: 'BH',
+    countryCode: 'BH',
+    timezone: 'Asia/Bahrain',
   );
 
   static const phoenix = FieldrushCity(

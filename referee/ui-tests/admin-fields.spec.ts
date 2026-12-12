@@ -328,3 +328,25 @@ test("a rejected server save retains pasted coordinates and other entered detail
   expect(writes).toHaveLength(1);
   expect(writes[0].body).toMatchObject({ latitude: 33.477, longitude: -111.975201 });
 });
+
+test("one-off team size sets the cap and carries game-specific refunds to checkout configuration", async ({ page }) => {
+  const writes = await mockAdmin(page, { fields: [sampleField] });
+  await page.goto("/admin?section=games");
+  await page.getByRole("button", { name: "Create solo game", exact: false }).click();
+  await page.getByLabel("Field / pitch", { exact: false }).selectOption(sampleField.id);
+  await page.getByLabel("Match date").fill("2099-07-24");
+  const minimum = page.getByLabel("Minimum players (both teams)");
+  await page.getByLabel("Team size").selectOption("11");
+  await minimum.fill("22");
+  await page.getByLabel("Team size").selectOption("5");
+  await expect(minimum).toHaveValue("10");
+  await expect(minimum).toHaveAttribute("max", "10");
+  await page.getByLabel("Player cancellation refunds", { exact: true }).selectOption("custom");
+  await page.getByLabel("Early cutoff (hours before kickoff)").fill("36");
+  await page.getByRole("button", { name: "Create and open game" }).click();
+  await expect(page.getByText("Solo game created and opened for bookings.")).toBeVisible();
+  expect(writes.find(write => write.path.endsWith("solo-games"))?.body).toMatchObject({
+    minimumPlayers: 10, goalkeepersPerSide: 1, defendersPerSide: 2, attackersPerSide: 2,
+    cancellationOverride: { earlyHours: 36, lateHours: 10, earlyRefundBps: 10000, lateRefundBps: 5000, veryLateRefundBps: 0 },
+  });
+});

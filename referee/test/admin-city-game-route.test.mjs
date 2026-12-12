@@ -67,3 +67,15 @@ test("game route does not read fields for unauthenticated or non-admin callers",
     assert.equal(api.calls.length, 0);
   }
 });
+
+test("game route sends only validated refund overrides with the selected size", async () => {
+  const api = route();
+  const cancellationOverride = { earlyHours: 24, lateHours: 6, earlyRefundBps: 10000, lateRefundBps: 6000, veryLateRefundBps: 0 };
+  const input = { ...body, goalkeepersPerSide: 1, defendersPerSide: 4, attackersPerSide: 6, minimumPlayers: 22, cancellationOverride };
+  assert.equal((await api.POST({ json: async () => input })).status, 201);
+  const rpc = api.calls.find(([name]) => name === "admin_create_open_queue_game_with_minimum")[1];
+  assert.equal(rpc.minimum_players_to_use, 22);
+  assert.deepEqual(rpc.cancellation_override_to_use, cancellationOverride);
+  assert.equal((await api.POST({ json: async () => ({ ...input, cancellationOverride: { ...cancellationOverride, lateHours: 24 } }) })).status, 400);
+  assert.equal(api.calls.filter(([name]) => name === "admin_create_open_queue_game_with_minimum").length, 1);
+});

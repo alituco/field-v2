@@ -1311,17 +1311,19 @@ class _FieldrushAccountScreenState extends State<FieldrushAccountScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('HOME CITY', style: _labelStyle),
+              Text('CITY', style: _labelStyle),
               const SizedBox(height: 8),
               Text(
-                account.homeCity ?? 'Not available yet',
+                account.preferredCityId == 'bahrain'
+                    ? 'Bahrain'
+                    : account.homeCity ?? 'Not available yet',
                 style: _text(14, weight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
               Text(
                 account.homeCity == null
                     ? 'Your home city will appear when the account service is updated.'
-                    : 'Find games in this city. Your ranking city is based on where you play most this season, across both positions.',
+                    : 'You see games in this city. Your skill rating comes with you if you change.',
                 style: _text(11, color: FieldrushAuthTheme.muted, height: 1.45),
               ),
             ],

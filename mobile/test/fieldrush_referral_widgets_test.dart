@@ -299,7 +299,7 @@ void main() {
       expect(find.text('You'), findsOneWidget);
       expect(find.text('2 more to qualify'), findsOneWidget);
       expect(find.text('Yusuf M.'), findsNothing);
-      expect(find.text('SEASON 0 REFERRALS'), findsOneWidget);
+      expect(find.text('SEASON 0 GLOBAL REFERRALS'), findsOneWidget);
       expect(find.textContaining('paid game'), findsNothing);
       expect(tester.takeException(), isNull);
     },

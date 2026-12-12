@@ -203,3 +203,11 @@ test("transport failures and incomplete RPC acknowledgements stay uncertain rath
     await assert.rejects(saveMatchRecord({ rpc }, id(7), id(20), body()), failure => failure.code === "MATCH_RECORD_ACK_UNKNOWN");
   }
 });
+
+test("arrival validation accepts a full 11v11 roster and rejects overflow", () => {
+  const arrivals = Array.from({ length: 22 }, (_, index) => ({ profile_id: id(index + 1), arrived_at: "now" }));
+  const request = { ...body(), record: { reason: "", arrivals } };
+  assert.equal(parseMatchRecordRequest(request).record.arrivals.length, 22);
+  arrivals.push({ profile_id: id(23), arrived_at: "now" });
+  assert.throws(() => parseMatchRecordRequest(request), /booked players/);
+});

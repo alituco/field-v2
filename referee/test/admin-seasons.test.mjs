@@ -9,8 +9,8 @@ import * as cities from "../src/lib/admin-cities.ts";
 const actor = { role: "admin", profileId: "10000000-0000-4000-8000-000000000001" };
 const season = { label: " Season 2 ", startsOn: "2027-01-01", endsOn: "2027-03-31", minimumRatedGames: 2, expectedRevision: 1 };
 const reward = { firstPrizeUsd: "150.00", secondPrizeUsd: "100", thirdPrizeUsd: "50", action: "SAVE", reason: null, expectedRevision: 1 };
-const dbSeason = { id: "s2", label: "Season 2", starts_on: "2027-01-01", ends_on: "2027-03-31", minimum_rated_games: 2, revision: 1, editable: true, published_rewards_locked: false, lifecycle: "DRAFT", visible_to_players: false, can_hide: true, can_change_end: true, stats: { games: 9, ranked_players: 7, in_placement: 4, unfinished_games: 1, live_games: 0, published_prize_cents: 30000 }, readiness: ["Phoenix keeper rewards are unpublished."] };
-const dbReward = { season_id: "s2", city_id: "phoenix", rating_track: "OUTFIELD", currency: "USD", first_prize_cents: 15000, second_prize_cents: 10000, third_prize_cents: 5000, status: "DRAFT", revision: 1, published_at: null };
+const dbSeason = { id: "s2", label: "Season 2", starts_on: "2027-01-01", ends_on: "2027-03-31", minimum_rated_games: 2, revision: 1, editable: true, published_rewards_locked: false, lifecycle: "DRAFT", visible_to_players: false, can_hide: true, can_change_end: true, stats: { games: 9, ranked_players: 7, in_placement: 4, unfinished_games: 1, live_games: 0, published_prize_cents: 30000, referral_prize_cents: 25000 }, readiness: ["Some global role rewards are unpublished."] };
+const dbReward = { season_id: "s2", city_id: "global", rating_track: "OUTFIELD", currency: "USD", first_prize_cents: 15000, second_prize_cents: 10000, third_prize_cents: 5000, status: "DRAFT", revision: 1, published_at: null };
 
 test("season inputs validate exact revision, dates, qualification and allowlisted fields", () => {
   assert.deepEqual(seasons.parseAdminSeasonInput(season), { expectedRevision: 1, values: { label: "Season 2", starts_on: "2027-01-01", ends_on: "2027-03-31", minimum_rated_games: 2 } });
@@ -42,7 +42,7 @@ function route(file, { identity = actor, error = null } = {}) {
     "@/lib/admin-cities": cities,
     "@/lib/referee-session": {
       requireReferee: async () => identity ? { referee: identity, db: {
-        rpc: async (name, params) => { calls.push([name, params]); return { error, data: name === "admin_list_fieldrush_seasons" ? { today: "2026-10-13", current_season_id: "s1", seasons: [dbSeason], rewards: [dbReward], audit: [{ id: "audit-1", season_id: "s2", city_id: "phoenix", rating_track: "OUTFIELD", action: "REWARD_SAVE", actor_admin_id: actor.profileId, reason: null, before_state: null, after_state: dbReward, created_at: "2026-10-13T12:00:00Z" }] } : name === "admin_schedule_fieldrush_season_transition" ? { current_season: dbSeason, next_season: dbSeason, starts_on: "2026-10-14", scheduled: true } : name.startsWith("admin_preview_fieldrush_season_") ? { current_season: dbSeason, next_season: dbSeason, starts_on: "2026-10-14", ends_on: "2026-10-13", live_games: [], unfinished_games: [{ id: "game-1", venue: "Diablo", status: "NO_DATA", kind: "SOLO" }], affected_future_games: [], can_schedule: true, can_save: true, blockers: [] } : name === "admin_save_fieldrush_season_reward" ? dbReward : dbSeason }; },
+        rpc: async (name, params) => { calls.push([name, params]); return { error, data: name === "admin_list_fieldrush_seasons" ? { today: "2026-10-13", current_season_id: "s1", seasons: [dbSeason], rewards: [dbReward], audit: [{ id: "audit-1", season_id: "s2", city_id: "global", rating_track: "OUTFIELD", action: "REWARD_SAVE", actor_admin_id: actor.profileId, reason: null, before_state: null, after_state: dbReward, created_at: "2026-10-13T12:00:00Z" }] } : name === "admin_schedule_fieldrush_season_transition" ? { current_season: dbSeason, next_season: dbSeason, starts_on: "2026-10-14", scheduled: true } : name.startsWith("admin_preview_fieldrush_season_") ? { current_season: dbSeason, next_season: dbSeason, starts_on: "2026-10-14", ends_on: "2026-10-13", live_games: [], unfinished_games: [{ id: "game-1", venue: "Diablo", status: "NO_DATA", kind: "SOLO" }], affected_future_games: [], can_schedule: true, can_save: true, blockers: [] } : name === "admin_save_fieldrush_season_reward" ? dbReward : dbSeason }; },
         from: (name) => ({ select: (columns) => ({ order: async () => { calls.push([name, columns]); return { error: null, data: [{ id: "phoenix", display_name: "Phoenix", state: "AZ", country_code: "US", timezone: "America/Phoenix", active: true }] }; } }) }),
       } } : { status: 401 },
       isRefereeContext: (value) => "referee" in value,
@@ -56,7 +56,7 @@ function route(file, { identity = actor, error = null } = {}) {
   vm.runInNewContext(compiled, { exports, require: (name) => { if (!(name in modules)) throw new Error(`Unknown dependency ${name}`); return modules[name]; } });
   return { calls, ...exports };
 }
-const routeParams = { params: Promise.resolve({ id: "s2", cityId: "phoenix", ratingTrack: "OUTFIELD" }) };
+const routeParams = { params: Promise.resolve({ id: "s2", cityId: "global", ratingTrack: "OUTFIELD" }) };
 const rewardRoute = "[id]/rewards/[cityId]/[ratingTrack]/route.ts";
 
 test("all seasons endpoints deny anonymous/referee callers before database access", async () => {
@@ -76,10 +76,10 @@ test("catalog is admin-only, uncached, and serializes seasons, rewards, cities a
   assert.equal(result.status, 200); assert.equal(result.headers["Cache-Control"], "private, no-store");
   assert.equal(api.calls.find(([name]) => name === "admin_list_fieldrush_seasons")[1].actor_admin_id, actor.profileId);
   assert.equal(result.body.today, "2026-10-13"); assert.equal(result.body.seasons[0].minimumRatedGames, 2);
-  assert.equal(result.body.rewards[0].firstPrizeCents, 15000); assert.equal(result.body.cities[0].displayName, "Phoenix");
+  assert.equal(result.body.seasons[0].referralPrizeCents, 25000); assert.equal(result.body.rewards[0].firstPrizeCents, 15000); assert.equal(result.body.cities[0].displayName, "Phoenix");
   assert.equal(result.body.audit[0].actorAdminId, actor.profileId);
   assert.equal(result.body.currentSeasonId, "s1"); assert.equal(result.body.seasons[0].lifecycle, "DRAFT");
-  assert.equal(result.body.seasons[0].visible, false); assert.equal(result.body.seasons[0].gamesPlayed, 9); assert.equal(result.body.seasons[0].readiness[0].message, "Phoenix keeper rewards are unpublished.");
+  assert.equal(result.body.seasons[0].visible, false); assert.equal(result.body.seasons[0].gamesPlayed, 9); assert.equal(result.body.seasons[0].readiness[0].message, "Some global role rewards are unpublished.");
 });
 
 test("season save passes the authenticated actor and concurrency revision only", async () => {
@@ -90,11 +90,14 @@ test("season save passes the authenticated actor and concurrency revision only",
   assert.equal((await api.PUT({ json: async () => ({ ...season, actor_admin_id: "forged" }) }, routeParams)).status, 400); assert.equal(api.calls.length, 1);
 });
 
-test("reward save scopes role/city/season and passes a reason only for audited correction", async () => {
+test("reward save scopes global role/season and passes a reason only for audited correction", async () => {
   const api = route(rewardRoute); const body = { ...reward, action: "CORRECT", reason: "Fixing a published amount typo." };
+  const cityRoute = { params: Promise.resolve({ ...(await routeParams.params), cityId: "phoenix" }) };
+  assert.equal((await api.PUT({ json: async () => body }, cityRoute)).status, 400);
+  assert.equal(api.calls.length, 0);
   const result = await api.PUT({ json: async () => body }, routeParams);
   assert.equal(result.status, 200); assert.equal(api.calls[0][0], "admin_save_fieldrush_season_reward");
-  const input = api.calls[0][1]; assert.equal(input.actor_admin_id, actor.profileId); assert.equal(input.season_id_to_use, "s2"); assert.equal(input.city_id_to_use, "phoenix"); assert.equal(input.rating_track_to_use, "OUTFIELD"); assert.equal(input.action_to_use, "CORRECT"); assert.equal(input.reason_to_use, body.reason); assert.equal(input.expected_revision_to_use, 1);
+  const input = api.calls[0][1]; assert.equal(input.actor_admin_id, actor.profileId); assert.equal(input.season_id_to_use, "s2"); assert.equal(input.city_id_to_use, "global"); assert.equal(input.rating_track_to_use, "OUTFIELD"); assert.equal(input.action_to_use, "CORRECT"); assert.equal(input.reason_to_use, body.reason); assert.equal(input.expected_revision_to_use, 1);
   assert.equal((await api.PUT({ json: async () => ({ ...reward, expectedRevision: undefined }) }, routeParams)).status, 400); assert.equal(api.calls.length, 1);
 });
 

@@ -235,6 +235,49 @@ void main() {
       }
     });
 
+    test('all modern sizes retain their roles in feed, match and booking', () {
+      for (var size = 5; size <= 11; size++) {
+        final json = {
+          ...gameJson(capacity: 2 * size),
+          'format_version': 'FIELDRUSH_7V7',
+          'goalkeeper_capacity': 2,
+          'defender_capacity': 4,
+          'midfielder_capacity': 0,
+          'attacker_capacity': 2 * (size - 3),
+          'midfielder_spots': 2,
+        };
+        for (final game in [
+          OpenQueueGame.fromJson(json),
+          OpenQueueGame.fromBookingJson(json),
+          OpenQueueMatchDetail.fromJson({'game': json}).game,
+        ]) {
+          expect(game.formatVersion, 'FIELDRUSH_7V7');
+          expect(game.supportedRoles, fieldrushOpenQueueRoles);
+          expect(game.canBook(OpenQueueRole.midfielder), isFalse);
+          expect(
+            game.supportedRoles.map(game.capacityFor).reduce((a, b) => a + b),
+            2 * size,
+          );
+          expect(game.capacityFor(OpenQueueRole.attacker), 2 * (size - 3));
+        }
+      }
+    });
+
+    test('the two 6v6 formats retain their distinct role sets', () {
+      final legacy = OpenQueueGame.fromJson({
+        ...gameJson(capacity: 12),
+        'format_version': 'LEGACY_6V6',
+      });
+      final modern = OpenQueueGame.fromJson({
+        ...gameJson(capacity: 12),
+        'midfielder_capacity': 0,
+        'attacker_capacity': 6,
+        'defender_capacity': 4,
+      });
+      expect(legacy.supportedRoles, contains(OpenQueueRole.midfielder));
+      expect(modern.supportedRoles, fieldrushOpenQueueRoles);
+    });
+
     test('zero defender capacity stays unavailable even with stale spots', () {
       final game = OpenQueueGame.fromJson({
         ...gameJson(),

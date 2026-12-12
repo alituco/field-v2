@@ -91,9 +91,9 @@ begin
   begin perform public.admin_save_fieldrush_season(admin_id,'management-next',jsonb_build_object('starts_on',today),1); exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'existing future draft cannot move its start into today');
   -- Copy a published offer; cloned offers must never become an advertised prize.
-  select revision into rev from public.fieldrush_season_rewards where season_id=current_id and city_id='phoenix' and rating_track='OUTFIELD';
-  reward:=public.admin_save_fieldrush_season_reward(admin_id,current_id,'phoenix','OUTFIELD','{"first_prize_cents":22222}',
-    case when exists(select 1 from public.fieldrush_season_rewards where season_id=current_id and city_id='phoenix' and rating_track='OUTFIELD' and status='PUBLISHED') then 'CORRECT' else 'PUBLISH' end,
+  select revision into rev from public.fieldrush_season_rewards where season_id=current_id and city_id is null and rating_track='OUTFIELD';
+  reward:=public.admin_save_fieldrush_season_reward(admin_id,current_id,'global','OUTFIELD','{"first_prize_cents":22222}',
+    case when exists(select 1 from public.fieldrush_season_rewards where season_id=current_id and city_id is null and rating_track='OUTFIELD' and status='PUBLISHED') then 'CORRECT' else 'PUBLISH' end,
     'Isolated fixture published prize setup.',rev);
   season:=public.admin_duplicate_fieldrush_season(admin_id,current_id,'management-copy',jsonb_build_object('label','Copied draft','starts_on',today+50,'ends_on',today+80),
     (select revision from public.fieldrush_seasons where id=current_id));
@@ -139,9 +139,11 @@ begin
   perform pg_temp.expect((select (s#>>'{stats,players}')::integer=0 from jsonb_array_elements(payload->'seasons') s where s->>'id'='management-copy'),'overlapping draft has its own zero participation totals');
   select jsonb_agg(to_jsonb(r) order by rating_track) into before_sr from public.fieldrush_player_rating_tracks r where profile_id=player;
 
-  -- A match can start after confirmation: execution rechecks under the same lock.
-  live_game:=pg_temp.season_game(player,opponent,(today+1)::timestamp at time zone 'America/Phoenix',false);
+  -- A match from a calendar gap has no immutable season. This legacy case
+  -- still blocks transition. The global verifier covers a normal locked game.
   update public.fieldrush_seasons set lifecycle='DRAFT' where lifecycle='SCHEDULED' and id<>'management-next';
+  live_game:=pg_temp.season_game(player,opponent,(today+2)::timestamp at time zone 'America/Phoenix',false);
+  perform pg_temp.expect((select season_id is null from public.open_queue_games where id=live_game),'unassigned match in calendar gap');
   perform public.admin_save_fieldrush_season(admin_id,'management-successor',jsonb_build_object('label','Successor','starts_on',today+2,'ends_on',today+5,'lifecycle','SCHEDULED'),0);
   result:=fieldrush_rating_private.process_season_transitions(today+1);
   perform pg_temp.expect(result->>'blocked'='true' and result->>'retry_on'=(today+2)::text,'live game at cutoff delays until next Phoenix midnight');
@@ -165,7 +167,7 @@ begin
   payload:=public.get_fieldrush_player_ratings(player,today+2,today+2);
   perform pg_temp.expect(payload#>>'{ratings,OUTFIELD,matches_played}'='0','late prior result does not reveal new-season placement');
   season:=public.admin_update_fieldrush_season(admin_id,current_id,'VISIBILITY','{"visible_to_players":false}',null,(select revision from public.fieldrush_seasons where id=current_id));
-  perform pg_temp.expect(public.get_fieldrush_season_rewards(current_id,'phoenix','OUTFIELD') is null,'hidden season does not advertise cash prizes');
+  perform pg_temp.expect(public.get_fieldrush_season_rewards(current_id,'global','OUTFIELD') is null,'hidden season does not advertise cash prizes');
   perform pg_temp.expect((select count(*)=3 from fieldrush_rating_private.season_track_events(original.starts_on,today+1) where profile_id=player),'hiding preserves historical statistics');
   perform pg_temp.expect(exists(select 1 from public.player_rating_events where source_id=old_game),'hiding does not remove match history');
   -- Simulate several missed cutoffs: never activate an already elapsed season.

@@ -39,8 +39,10 @@ import { CitiesPanel } from "./cities-panel";
 import { SeasonsPanel } from "./seasons-panel";
 import { ReferralsPanel } from "./referrals-panel";
 import type { AdminField } from "@/lib/admin-fields";
-import { DEFAULT_SOLO_FORMATION, parseSoloFormation, type SoloFormation } from "@/lib/admin-solo-games";
+import { DEFAULT_SOLO_FORMATION, parseSoloFormation, soloTeamSize, type SoloFormation } from "@/lib/admin-solo-games";
 import { SoloFormationFields } from "./solo-formation-fields";
+import { cancellationError, readCancellationDraft, SoloCancellationFields, type CancellationDraft } from "./solo-cancellation-fields";
+import type { SoloCancellation } from "@/lib/solo-cancellation";
 
 type AdminSection =
   | "overview"
@@ -230,7 +232,9 @@ type SoloGameDialog =
   | { kind: "remove"; fixture: RefereeFixture }
   | null;
 
-type SoloGameDraft = SoloFormation & {
+type SoloGameInput = SoloFormation & {
+  fieldId: string;
+  cancellationOverride?: SoloCancellation;
   minimumPlayers: number;
   matchDate: string;
   kickoffTime: string;
@@ -240,6 +244,8 @@ type SoloGameDraft = SoloFormation & {
   highestDivision: number;
   lowestDivision: number;
 };
+
+type SoloGameDraft = Omit<SoloGameInput, "fieldId" | "cancellationOverride"> & { refunds: CancellationDraft };
 
 type ReportDialog =
   | { report: AdminReport; action: "RESOLVE" | "DISMISS" }
@@ -596,20 +602,7 @@ export default function AdminPage() {
     }
   }
 
-  async function createSoloGame(input: {
-    minimumPlayers: number;
-    fieldId: string;
-    matchDate: string;
-    kickoffTime: string;
-    durationMinutes: number;
-    priceUsd: string;
-    ageLabel: string;
-    highestDivision: number;
-    lowestDivision: number;
-    goalkeepersPerSide: number;
-    defendersPerSide: number;
-    attackersPerSide: number;
-  }) {
+  async function createSoloGame(input: SoloGameInput) {
     setSubmitting("create-solo-game");
     setError(null);
     try {
@@ -3591,20 +3584,7 @@ function SoloGameManagementDialog({
   onAddField: (draft: SoloGameDraft) => void;
   submitting: boolean;
   onClose: () => void;
-  onCreate: (input: {
-    minimumPlayers: number;
-    fieldId: string;
-    matchDate: string;
-    kickoffTime: string;
-    durationMinutes: number;
-    priceUsd: string;
-    ageLabel: string;
-    highestDivision: number;
-    lowestDivision: number;
-    goalkeepersPerSide: number;
-    defendersPerSide: number;
-    attackersPerSide: number;
-  }) => void;
+  onCreate: (input: SoloGameInput) => void;
   onRemove: (fixture: RefereeFixture, reason: string) => void;
 }) {
   const [fieldId, setFieldId] = useState(dialog.kind === "create" ? dialog.fieldId ?? "" : "");
@@ -3613,6 +3593,7 @@ function SoloGameManagementDialog({
   const [kickoffTime, setKickoffTime] = useState(draft?.kickoffTime ?? "20:30");
   const [durationMinutes, setDurationMinutes] = useState(draft?.durationMinutes ?? 60);
   const [minimumPlayers, setMinimumPlayers] = useState(draft?.minimumPlayers ?? 10);
+  const [refunds, setRefunds] = useState<CancellationDraft>(draft?.refunds ?? null);
   const [priceUsd, setPriceUsd] = useState(draft?.priceUsd ?? "13.00");
   const [ageLabel, setAgeLabel] = useState(draft?.ageLabel ?? "18+");
   const [highestDivision, setHighestDivision] = useState(draft?.highestDivision ?? 1);
@@ -3620,6 +3601,7 @@ function SoloGameManagementDialog({
   const [formation, setFormation] = useState<SoloFormation>(draft ? {
     goalkeepersPerSide: draft.goalkeepersPerSide, defendersPerSide: draft.defendersPerSide, attackersPerSide: draft.attackersPerSide,
   } : DEFAULT_SOLO_FORMATION);
+  const capacity = 2 * soloTeamSize(formation);
   let validFormation = false;
   try { parseSoloFormation(formation); validFormation = true; } catch { /* Form remains unsaveable until valid. */ }
   const [reason, setReason] = useState("");
@@ -3638,7 +3620,7 @@ function SoloGameManagementDialog({
     Number.isInteger(highestDivision) && highestDivision >= 1 && highestDivision <= 5 &&
     Number.isInteger(lowestDivision) && lowestDivision >= 1 && lowestDivision <= 5 &&
     highestDivision <= lowestDivision && validFormation &&
-    Number.isInteger(minimumPlayers) && minimumPlayers >= 2 && minimumPlayers <= 14;
+    Number.isInteger(minimumPlayers) && minimumPlayers >= 2 && minimumPlayers <= capacity && !cancellationError(refunds);
   const removeReady =
     reason.trim().length >= 8 &&
     confirmation.trim().toUpperCase() === "REMOVE";
@@ -3659,7 +3641,7 @@ function SoloGameManagementDialog({
             The game opens for player bookings as soon as it is created.
           </p>
           <div className="admin-modal-warning">
-            Up to 7-a-side · Any day · The saved field determines the city and local time. Games at the same pitch cannot overlap. Prices are in USD.
+            5v5 to 11v11 · Any day · The saved field determines the city and local time. Games at the same pitch cannot overlap. Prices are in USD.
           </div>
           <label className="admin-modal-field">
             <span>Field / pitch <span aria-hidden="true">*</span></span>
@@ -3671,7 +3653,7 @@ function SoloGameManagementDialog({
             </select>
             <small>{selectedField ? `${selectedField.address}, ${selectedField.city}, ${selectedField.state}` : "Players will see this field’s address and map pin in the app."}</small>
           </label>
-          <button className="admin-secondary-button" type="button" disabled={submitting} onClick={() => onAddField({ matchDate, kickoffTime, durationMinutes, minimumPlayers, priceUsd, ageLabel, highestDivision, lowestDivision, ...formation })}>+ Add a new field</button>
+          <button className="admin-secondary-button" type="button" disabled={submitting} onClick={() => onAddField({ matchDate, kickoffTime, durationMinutes, minimumPlayers, refunds, priceUsd, ageLabel, highestDivision, lowestDivision, ...formation })}>+ Add a new field</button>
           <div className="admin-solo-game-fields">
             <label className="admin-modal-field">
               <span>Match date</span>
@@ -3735,12 +3717,17 @@ function SoloGameManagementDialog({
               value={ageLabel}
             />
           </label>
-          <SoloFormationFields value={formation} onChange={setFormation} disabled={submitting} />
+          <SoloFormationFields value={formation} disabled={submitting} onChange={next => {
+            setFormation(next);
+            setMinimumPlayers(current => Math.min(current, 2 * soloTeamSize(next)));
+          }} />
           <label className="admin-modal-field">
             <span>Minimum players (both teams)</span>
-            <input required type="number" min={2} max={14} step={1} value={minimumPlayers || ""} onChange={(event) => setMinimumPlayers(Number(event.target.value))} />
-            <small>2–14 players total. 2 allows 1v1; odd counts allow uneven teams. Booking capacity stays 14. At kickoff and during play, at least this many actual players and one on each team are required.</small>
+            <input required type="number" min={2} max={capacity} step={1} value={minimumPlayers || ""} onChange={(event) => setMinimumPlayers(Number(event.target.value))} />
+            <small>Choose 2–{capacity} players total. 2 allows 1v1. Play requires the selected minimum and at least one player on each team.</small>
           </label>
+          <SoloCancellationFields scope="game" value={refunds} onChange={setRefunds}
+            cityPolicy={selectedField?.marketCancellationPolicy} disabled={submitting} />
           <p className="admin-detail-hint">Formation can be changed from the game overview until its first booking or payment attempt.</p>
         </>
       ) : (
@@ -3794,6 +3781,7 @@ function SoloGameManagementDialog({
                 kickoffTime,
                 durationMinutes,
                 minimumPlayers,
+                cancellationOverride: readCancellationDraft(refunds) ?? undefined,
                 priceUsd: priceUsd.trim(),
                 ageLabel: ageLabel.trim(),
                 highestDivision,

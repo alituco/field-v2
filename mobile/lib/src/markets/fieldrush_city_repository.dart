@@ -12,7 +12,28 @@ abstract interface class FieldrushCityRepository {
   Future<FieldrushCity> setPreferredCity(String id);
 }
 
-class SupabaseFieldrushCityRepository implements FieldrushCityRepository {
+class CityChangeLock {
+  const CityChangeLock({required this.payment, this.gameId});
+  final bool payment;
+  final String? gameId;
+}
+
+abstract interface class CityChangeGuard {
+  Future<CityChangeLock?> loadChangeLock();
+}
+
+class SupabaseFieldrushCityRepository
+    implements FieldrushCityRepository, CityChangeGuard {
+  @override
+  Future<CityChangeLock?> loadChangeLock() async {
+    final result = await _client.rpc('get_my_fieldrush_city_lock');
+    if (result['reason'] == null) return null;
+    return CityChangeLock(
+      payment: result['reason'] == 'PAYMENT',
+      gameId: result['game_id'] as String?,
+    );
+  }
+
   SupabaseFieldrushCityRepository({SupabaseClient? client})
     : _injected = client;
 
@@ -46,12 +67,13 @@ class SupabaseFieldrushCityRepository implements FieldrushCityRepository {
       'set_my_fieldrush_city',
       params: {'city_id_to_use': id},
     );
-    final city = _resolve(
+    // Invalidate cached feeds as soon as the server commits the switch, even
+    // when the following catalog request would fail.
+    fieldrushCityRevision.value++;
+    return _resolve(
       Map<String, dynamic>.from(account as Map),
       await listCities(),
     );
-    fieldrushCityRevision.value++;
-    return city;
   }
 
   FieldrushCity _resolve(

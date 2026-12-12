@@ -123,7 +123,7 @@ void main() {
     tester,
   ) async {
     await _pump(tester, rankings: _RewardRankings(total: 0));
-    expect(find.text('PRIZE PLACES'), findsOneWidget);
+    expect(find.text('GLOBAL PRIZE PLACES'), findsOneWidget);
     expect(find.text('Open'), findsNWidgets(3));
     expect(find.text('No one here yet'), findsNWidgets(3));
     for (final amount in ['\$150', '\$100', '\$50']) {
@@ -169,26 +169,50 @@ void main() {
     expect(find.text('Real rating after 2 games'), findsOneWidget);
   });
 
-  testWidgets('global ladder never requests or advertises city rewards', (
-    tester,
-  ) async {
-    final rankings = _RewardRankings(total: 2);
-    await _pump(tester, rankings: rankings);
-    expect(rankings.rewardCities, ['phoenix']);
-    await tester.tap(find.byKey(const ValueKey('ranks-city')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Global').last);
-    await tester.pumpAndSettle();
-    expect(rankings.rewardCities, ['phoenix']);
-    expect(find.text('PRIZE PLACES'), findsNothing);
-    expect(find.text('\$150'), findsNothing);
-  });
+  testWidgets(
+    'prizes always use global scope and never appear against local positions',
+    (tester) async {
+      final rankings = _RewardRankings(total: 2);
+      await _pump(tester, rankings: rankings);
+      expect(rankings.rewardCities, ['global']);
+      await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+      await tester.pumpAndSettle();
+      expect(rankings.rewardCities, ['global', 'global']);
+      expect(find.text('GLOBAL PRIZE PLACES'), findsNothing);
+      expect(find.text('\$150'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'global prize details combine both roles and referrals on city and global views',
+    (tester) async {
+      await _pump(tester, rankings: _RewardRankings(total: 3));
+      expect(find.byKey(const ValueKey('rank-scope-global')), findsOneWidget);
+      for (final scope in ['global', 'phoenix']) {
+        if (scope == 'phoenix') {
+          await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+          await tester.pumpAndSettle();
+          expect(find.text('Prizes are global ›'), findsOneWidget);
+          expect(find.text('GLOBAL PRIZE PLACES'), findsNothing);
+        }
+        final link = find.byKey(const ValueKey('global-prizes'));
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(find.text(r'$850'), findsOneWidget);
+        expect(find.text('Referrals'), findsOneWidget);
+        expect(find.text(r'$300'), findsNWidgets(2));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+    },
+  );
 
   testWidgets('reward failures preserve ranks and show a recoverable message', (
     tester,
   ) async {
     await _pump(tester, rankings: _RewardRankings(total: 2, rewardsFail: true));
-    expect(find.text('PRIZE PLACES'), findsNothing);
+    expect(find.text('GLOBAL PRIZE PLACES'), findsNothing);
     expect(find.byKey(const ValueKey('ranks-player-p1')), findsOneWidget);
     expect(
       find.text('Could not load season rewards. Pull down to try again.'),
@@ -214,7 +238,7 @@ void main() {
       tester,
       rankings: _RewardRankings(total: 30, matches: 8, ownRank: 15),
     );
-    expect(find.text('PRIZE PLACES'), findsOneWidget);
+    expect(find.text('GLOBAL PRIZE PLACES'), findsOneWidget);
     expect(find.byKey(const ValueKey('ranks-prize-p3')), findsOneWidget);
     expect(
       find.text('You’re 563 SR behind 3rd place.', findRichText: true),
@@ -227,7 +251,7 @@ void main() {
 
   testWidgets('no published rewards keeps the ordinary ladder', (tester) async {
     await _pump(tester, rankings: _RewardRankings(total: 2, unpublished: true));
-    expect(find.text('PRIZE PLACES'), findsNothing);
+    expect(find.text('GLOBAL PRIZE PLACES'), findsNothing);
     expect(find.byKey(const ValueKey('ranks-player-p1')), findsOneWidget);
     expect(find.text('\$150'), findsNothing);
   });
@@ -307,7 +331,7 @@ void main() {
     expect(find.byKey(const ValueKey('ranks-player-me')), findsOneWidget);
     expect(find.text('9000'), findsNothing);
     expect(find.textContaining('this week'), findsNothing);
-    expect(rankings.requests.single, (0, 23, 'phoenix'));
+    expect(rankings.requests.single, (0, 23, 'global'));
     final third = tester.getTopLeft(
       find.byKey(const ValueKey('ranks-podium-p3')),
     );
@@ -329,7 +353,7 @@ void main() {
     for (final count in [0, 1]) {
       await _pump(tester, rankings: _Rankings(matches: count));
       expect(find.text('#?'), findsOneWidget);
-      expect(find.text('in Phoenix · ???? predicted'), findsOneWidget);
+      expect(find.text('Worldwide · ???? predicted'), findsOneWidget);
       expect(find.text('Placement · $count of 2 played'), findsOneWidget);
       expect(
         find.text(
@@ -348,15 +372,15 @@ void main() {
   ) async {
     final rankings = _Rankings(region: 'bahrain');
     await _pump(tester, rankings: rankings);
-    expect(rankings.requests.single.$3, 'phoenix');
+    expect(rankings.requests.single.$3, 'global');
+    await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+    await tester.pumpAndSettle();
+    expect(rankings.requests.last.$3, 'phoenix');
     expect(
       find.text('Your rating is in Bahrain. This ladder is view only.'),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('ranks-standing')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('ranks-city')));
-    await tester.pumpAndSettle();
-    expect(find.text('City leaderboard'), findsOneWidget);
     expect(find.text('Global'), findsOneWidget);
     expect(find.text('Los Angeles'), findsNothing);
     expect(find.text('Bahrain'), findsNothing);
@@ -873,6 +897,9 @@ class _RewardRankings extends _PlacementRankings
     return FieldrushSeasonRewards(
       minimumRatedGames: minimum,
       prizesInCents: const [15000, 10000, 5000],
+      outfieldPrizes: const [15000, 10000, 5000],
+      keeperPrizes: const [15000, 10000, 5000],
+      referralPrizes: 25000,
       players: [
         for (var rank = 1; rank <= (qualified ?? total) && rank <= 3; rank++)
           _player(rank, ownRank: ownRank),

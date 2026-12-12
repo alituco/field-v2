@@ -11,6 +11,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   const denied = adminOnly(context.referee); if (denied) return denied;
   try {
     const route = await params; const id = parseSeasonId(route.id); const cityId = parseCityId(route.cityId); const track = parseRatingTrack(route.ratingTrack);
+    if (cityId !== "global") throw new Error("Prizes are shared across every city. Choose Global.");
     const input = parseAdminRewardInput(await request.json());
     const { data, error } = await context.db.rpc("admin_save_fieldrush_season_reward", { actor_admin_id: context.referee.profileId,
       season_id_to_use: id, city_id_to_use: cityId, rating_track_to_use: track, values_to_use: input.values,

@@ -297,7 +297,11 @@ class _FieldrushReliabilityScreenState
   );
 
   List<Widget> _rules(ReliabilityPolicyDisplay policy) {
-    final cancellations = [...policy.cancellationRules];
+    final cancellations = policy.cancellationRules.where(
+      (rule) =>
+          rule.code == 'afterKickoff' ||
+          (rule.maximumHoursBeforeKickoff ?? 0) > 0,
+    );
     final late = cancellations.where((r) => r.code == 'late').firstOrNull;
     final veryLate = cancellations
         .where((r) => r.code == 'veryLate')
@@ -327,9 +331,11 @@ class _FieldrushReliabilityScreenState
             _rule(
               rule.code == 'afterKickoff'
                   ? 'Cancelling after kickoff'
-                  : rule.code == 'late' && !combineLate
-                  ? 'Cancelling ${rule.minimumHoursBeforeKickoff}–${rule.maximumHoursBeforeKickoff} hours before kickoff'
-                  : 'Cancelling inside ${rule.maximumHoursBeforeKickoff} hours',
+                  : rule.code == 'late' &&
+                        !combineLate &&
+                        (rule.minimumHoursBeforeKickoff ?? 0) > 0
+                  ? 'Cancelling from ${rule.minimumHoursBeforeKickoff} to under ${rule.maximumHoursBeforeKickoff} hours before kickoff'
+                  : 'Cancelling inside ${rule.maximumHoursBeforeKickoff} ${rule.maximumHoursBeforeKickoff == 1 ? 'hour' : 'hours'}',
               _strikes(rule.strikes),
               danger: true,
             ),
@@ -388,7 +394,7 @@ class _FieldrushReliabilityScreenState
           child: Text(
             '${policy.strikeLifetimeDays > 0 ? 'Strikes clear after ${policy.strikeLifetimeDays} days. ' : ''}'
             '${retainBookings ? 'A booking restriction keeps existing bookings active. ' : ''}'
-            'Each booking retains the rules shown when you joined.',
+            'These are your city’s defaults. A game can have different cancellation terms. Each booking retains the rules shown when you joined.',
             style: _jakarta(11.5).copyWith(height: 1.5),
           ),
         ),

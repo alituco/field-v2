@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import type { AdminCity } from "@/lib/admin-cities";
+import { cancellationDraft, cancellationError, readCancellationDraft, SoloCancellationFields } from "./solo-cancellation-fields";
 import styles from "./fields-panel.module.css";
 
 async function cityRequest<T>(token: string, path: string, init?: RequestInit): Promise<T> {
@@ -49,6 +50,7 @@ function CityEditor({ accessToken, city, existingIds, onCancel, onSaved }: { acc
   const [state, setState] = useState(city?.state ?? "");
   const [countryCode, setCountry] = useState(city?.countryCode ?? "US");
   const [timezone, setTimezone] = useState(city?.timezone ?? "");
+  const [refunds, setRefunds] = useState(() => cancellationDraft(city?.cancellationPolicy));
   const [active, setActive] = useState(city?.active ?? false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +58,14 @@ function CityEditor({ accessToken, city, existingIds, onCancel, onSaved }: { acc
     event.preventDefault(); if (saving) return;
     if (!city && existingIds.includes(id)) { setError("That city ID already exists. Edit the saved city instead."); return; }
     setSaving(true); setError(null);
-    try { const result = await cityRequest<{ city: AdminCity }>(accessToken, `/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ displayName, state, countryCode, timezone, active }) }); onSaved(result.city); }
+    try {
+      const cancellationPolicy = refunds || city?.cancellationPolicy ? readCancellationDraft(refunds) : undefined;
+      const result = await cityRequest<{ city: AdminCity }>(accessToken, `/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ displayName, state, countryCode, timezone, active, cancellationPolicy }),
+      });
+      onSaved(result.city);
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save city."); }
     finally { setSaving(false); }
   }
@@ -69,9 +78,10 @@ function CityEditor({ accessToken, city, existingIds, onCancel, onSaved }: { acc
       <label><span>Permanent city ID</span><input required readOnly={Boolean(city)} pattern="[a-z][a-z0-9]*(-[a-z0-9]+)*" maxLength={60} value={id} onChange={(event) => setId(event.target.value)} placeholder="phoenix" /><small>Stable ID used by fields, bookings and rankings. It cannot be renamed after creation.</small></label>
       <div className={styles.row}><label><span>State / region</span><input required maxLength={80} value={state} onChange={(event) => setState(event.target.value)} placeholder="AZ" /></label><label><span>Country code</span><input required minLength={2} maxLength={2} pattern="[A-Za-z]{2}" value={countryCode} onChange={(event) => setCountry(event.target.value.toUpperCase())} /></label></div>
       <label><span>IANA timezone</span><input required value={timezone} maxLength={80} onChange={(event) => setTimezone(event.target.value)} placeholder="America/Phoenix" /><small>Used for new games and recurring schedules, including daylight-saving changes where applicable. Existing game times stay unchanged.</small></label>
+      <SoloCancellationFields scope="city" value={refunds} onChange={setRefunds} disabled={saving} />
       <label className={styles.toggle}><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Available to players and new game creation</label>
       <p>Turning this off prevents new selections and games here. Existing bookings, history and earned rankings remain intact.</p>
     </section></fieldset>
-    <footer className={styles.editorFooter}><p>New cities start closed until you choose to make them available.</p><button className="admin-primary-button" type="submit" disabled={saving}>{saving ? "Saving city…" : "Save city"}</button></footer>
+    <footer className={styles.editorFooter}><p>New cities start closed until you choose to make them available.</p><button className="admin-primary-button" type="submit" disabled={saving || Boolean(cancellationError(refunds))}>{saving ? "Saving city…" : "Save city"}</button></footer>
   </form>;
 }

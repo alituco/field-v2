@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../auth/fieldrush_auth_theme.dart';
+import '../open_queue/open_queue.dart' show OpenQueueCancellationPolicy;
 
 /// Open the public document without tying an app flow to a policy request.
 Future<void> openFieldrushPolicy(BuildContext context, String path) =>
@@ -84,7 +85,9 @@ class FieldrushBookingPolicyNotice extends StatelessWidget {
 }
 
 class FieldrushRefundPolicyNotice extends StatefulWidget {
-  const FieldrushRefundPolicyNotice({super.key});
+  const FieldrushRefundPolicyNotice({super.key, required this.policy});
+
+  final OpenQueueCancellationPolicy? policy;
 
   @override
   State<FieldrushRefundPolicyNotice> createState() =>
@@ -102,12 +105,35 @@ class _FieldrushRefundPolicyNoticeState
     super.dispose();
   }
 
+  String _summary() {
+    final policy = widget.policy;
+    if (policy == null) return '';
+    String hours(num value) {
+      final count = value == value.truncate() ? value.truncate() : value;
+      return '$count ${value == 1 ? 'hour' : 'hours'}';
+    }
+
+    String percent(int bps) =>
+        bps % 100 == 0 ? '${bps ~/ 100}%' : '${bps / 100}%';
+    final early = hours(policy.earlyHours);
+    final late = hours(policy.lateHours);
+    final windows = [
+      'Match fee refund by time before kickoff',
+      '$early or more · ${percent(policy.earlyRefundBps)}',
+      if (policy.lateHours == 0)
+        'Under $early · ${percent(policy.lateRefundBps)}'
+      else ...[
+        '$late to under $early · ${percent(policy.lateRefundBps)}',
+        'Under $late · ${percent(policy.veryLateRefundBps)}',
+      ],
+    ];
+    return '${windows.join('\n')}\n';
+  }
+
   @override
   Widget build(BuildContext context) => Text.rich(
     TextSpan(
-      text:
-          'Full refund 24+ hours before kickoff; 50% from 10 to under '
-          '24 hours; none under 10 hours. ',
+      text: _summary(),
       children: [
         TextSpan(
           text: 'Refund policy',

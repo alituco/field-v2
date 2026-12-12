@@ -84,9 +84,6 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
   String? _error;
   int _loadVersion = 0;
   FieldrushCity _city = FieldrushCity.phoenix;
-  List<FieldrushCity> _cities = const [FieldrushCity.phoenix];
-  String? _browsingCityId;
-
   FieldrushCityRepository? get _cityRepository =>
       widget.cityRepository ??
       (widget.repository is SupabaseOpenQueueRepository
@@ -110,7 +107,14 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
   }
 
   void _preferredCityChanged() {
-    _browsingCityId = null;
+    _games = const [];
+    _bookings = const [];
+    _fixtureGames = const [];
+    _discoveryGames = const [];
+    _sourceVersions.clear();
+    _bookedIds = const {};
+    _selectedDate = null;
+    _hasLoaded = false;
     _load();
   }
 
@@ -137,7 +141,6 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
       _selectedDate = null;
       _hasLoaded = false;
       _city = FieldrushCity.phoenix;
-      _browsingCityId = null;
     }
     if (oldWidget.activationTick != widget.activationTick ||
         repositoryChanged) {
@@ -149,12 +152,9 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
     final version = ++_loadVersion;
     final repository = widget.repository;
     final cityRepository = _cityRepository;
-    final browsingCity = _cities
-        .where((value) => value.id == _browsingCityId)
-        .firstOrNull;
-    var city = browsingCity ?? _city;
-    var cities = _cities;
-    var cityReady = cityRepository == null || browsingCity != null;
+    var city = _city;
+    var cityReady = cityRepository == null;
+    var unknownCity = false;
     var pendingFeeds = 3;
     var preserveSelection = _hasLoaded && _selectedDate != null;
     final selectionVersion = _dateSelectionVersion;
@@ -204,7 +204,7 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
         }
       }
       final games =
-          byId.values
+          (unknownCity ? <OpenQueueGame>[] : byId.values)
               .where(
                 (game) =>
                     game.belongsToCity(city.id, city.timezone) &&
@@ -221,15 +221,11 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
           preserveSelection = false;
         }
         _city = city;
-        _cities = [
-          ...cities,
-          if (!cities.any((value) => value.id == city.id)) city,
-        ];
         _games = games;
         _bookedIds = {for (final booking in _bookings) booking.gameId};
         // Empty results are only conclusive after all three feeds finish.
         _loading = games.isEmpty && pendingFeeds > 0;
-        if (!_loading) _hasLoaded = true;
+        if (!_loading && !unknownCity) _hasLoaded = true;
         _error = failures.isEmpty
             ? null
             : 'Could not refresh ${failures.join(', ')}. Please try again.';
@@ -269,8 +265,8 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
       try {
         city = await cityRepository!.loadPreferredCity().timeout(readTimeout);
       } catch (_) {
-        // Retain the last known city while making the failed preference read
-        // retryable. The global feeds can still show games for that city.
+        // Never substitute Phoenix for an unknown preference.
+        unknownCity = !_hasLoaded;
         if (current()) failures.add('your city');
       } finally {
         cityReady = true;
@@ -287,13 +283,14 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
             .where((booking) => booking.status == 'CONFIRMED')
             .toList();
       }),
-      if (cityRepository != null)
-        read('city options', cityRepository.listCities, (rows) {
-          cities = rows.where((value) => value.active).toList();
-        }, feed: false),
       () async {
         await cityRead;
         if (!current()) return;
+        if (unknownCity) {
+          pendingFeeds--;
+          publish();
+          return;
+        }
         await read(
           'available games',
           () => repository is OpenQueueCityRepository
@@ -440,86 +437,31 @@ class _FieldrushFixturePageState extends State<FieldrushFixturePage> {
                           children: [
                             Text('Fixtures', style: _outfit(25)),
                             const SizedBox(height: 2),
-                            PopupMenuButton<String>(
-                              key: const ValueKey('fixtures-city-picker'),
-                              tooltip: 'Fixture city',
-                              color: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(18),
-                                side: const BorderSide(color: _border),
-                              ),
-                              itemBuilder: (_) => [
-                                for (final city in _cities)
-                                  PopupMenuItem(
-                                    value: city.id,
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                city.label,
-                                                style: _jakarta(
-                                                  13,
-                                                  color: _ink,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 5),
-                                              Text(
-                                                'Available matchdays below',
-                                                style: _jakarta(10.5).copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (city.id == _city.id)
-                                          const Icon(
-                                            Icons.check_rounded,
-                                            color: _green,
-                                            size: 18,
-                                          ),
-                                      ],
-                                    ),
+                            SizedBox(
+                              key: const ValueKey('fixtures-city'),
+                              height: 32,
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.location_on_outlined,
+                                    size: 14,
+                                    color: _green,
                                   ),
-                              ],
-                              onSelected: (id) {
-                                if (id == _city.id) return;
-                                _browsingCityId = id;
-                                _load();
-                              },
-                              child: SizedBox(
-                                height: 36,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.location_on_outlined,
-                                      size: 14,
-                                      color: _green,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Flexible(
-                                      child: Text(
-                                        _city.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: _jakarta(
-                                          12,
-                                          color: const Color(0xFF24472C),
-                                        ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      !_hasLoaded && _cityRepository != null
+                                          ? 'Your city'
+                                          : _city.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: _jakarta(
+                                        12,
+                                        color: const Color(0xFF24472C),
                                       ),
                                     ),
-                                    const Icon(
-                                      Icons.expand_more_rounded,
-                                      color: _green,
-                                      size: 15,
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -953,7 +895,7 @@ class FieldrushFixtureCard extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '${game.isUpcoming ? 'Check-in ' : ''}${game.displayTimeLabel} · ${game.venue}',
+                      '${game.isUpcoming ? 'Check-in ' : ''}${game.displayTimeLabel} · ${game.venue} · ${game.capacity ~/ 2}v${game.capacity ~/ 2}',
                       textAlign: TextAlign.right,
                       style: _jakarta(
                         10.5,
@@ -1099,7 +1041,9 @@ class FieldrushFixtureCard extends StatelessWidget {
                         vertical: 12,
                       ),
                     ),
-                    child: Text(canJoin ? 'Join game' : 'View game'),
+                    child: Text(
+                      canJoin ? 'Join · ${game.priceLabel}' : 'View game',
+                    ),
                   ),
                 ),
               ],

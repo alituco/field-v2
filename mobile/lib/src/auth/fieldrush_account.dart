@@ -58,6 +58,7 @@ class AccountDraft {
     this.dateOfBirth,
     this.email = '',
     this.skillAssessment,
+    this.signupCityId,
   });
 
   final String firstName;
@@ -66,6 +67,7 @@ class AccountDraft {
   final DateTime? dateOfBirth;
   final String email;
   final SkillAssessment? skillAssessment;
+  final String? signupCityId;
 
   AccountDraft copyWith({
     String? firstName,
@@ -74,6 +76,7 @@ class AccountDraft {
     DateTime? dateOfBirth,
     String? email,
     SkillAssessment? skillAssessment,
+    String? signupCityId,
   }) => AccountDraft(
     firstName: firstName ?? this.firstName,
     lastName: lastName ?? this.lastName,
@@ -81,6 +84,7 @@ class AccountDraft {
     dateOfBirth: dateOfBirth ?? this.dateOfBirth,
     email: email ?? this.email,
     skillAssessment: skillAssessment ?? this.skillAssessment,
+    signupCityId: signupCityId ?? this.signupCityId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -91,6 +95,7 @@ class AccountDraft {
         ? null
         : dateOfBirthToIso(dateOfBirth!),
     'email': email.trim(),
+    if (signupCityId != null) 'signup_city_id': signupCityId,
     if (skillAssessment != null) 'skill_assessment': skillAssessment!.value,
   };
 
@@ -101,6 +106,7 @@ class AccountDraft {
     dateOfBirth: parseDateOfBirth(json['date_of_birth']),
     email: json['email'] as String? ?? '',
     skillAssessment: SkillAssessment.fromJson(json['skill_assessment']),
+    signupCityId: json['signup_city_id'] as String?,
   );
 }
 

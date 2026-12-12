@@ -182,7 +182,7 @@ void main() {
     expect(find.text('Varies by game'), findsNWidgets(2));
   });
 
-  testWidgets('empty position feed uses the current launch formation', (
+  testWidgets('empty position feed does not promise a specific formation', (
     tester,
   ) async {
     await _pump(
@@ -190,8 +190,7 @@ void main() {
       FieldrushBookingFlow(repository: _Repository([]), now: _now),
     );
     expect(find.text('1 slot per team'), findsOneWidget);
-    expect(find.text('2 slots per team'), findsOneWidget);
-    expect(find.text('4 slots per team'), findsOneWidget);
+    expect(find.text('Varies by game'), findsNWidgets(2));
   });
 
   testWidgets('an expired live reservation does not hide bookable games', (
@@ -645,6 +644,47 @@ void main() {
     expect(find.text('Confirm and pay'), findsNothing);
   });
 
+  testWidgets('only changing the refund policy requires confirmation again', (
+    tester,
+  ) async {
+    final repository = _Repository([_game('one')])
+      ..policy = OpenQueueBookingCostPreview.fromJson({
+        'cancellation_policy': {
+          'earlyHours': 48,
+          'lateHours': 6,
+          'earlyRefundBps': 10000,
+          'lateRefundBps': 5000,
+          'veryLateRefundBps': 0,
+        },
+      }).cancellationPolicy;
+    await _pump(
+      tester,
+      FieldrushCheckoutSheet(
+        repository: repository,
+        game: repository.games.first,
+        role: OpenQueueRole.attacker,
+      ),
+    );
+    final notice = find.byKey(const Key('fieldrush-refund-policy-notice'));
+    String terms() => tester.widget<Text>(notice).textSpan!.toPlainText();
+    expect(terms(), contains('48 hours'));
+    repository.policy = (
+      earlyHours: 4,
+      lateHours: 0,
+      earlyRefundBps: 10000,
+      lateRefundBps: 2500,
+      veryLateRefundBps: 0,
+    );
+    final button = find.byKey(const ValueKey('open-queue-confirm-payment'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(repository.bookCalls, 0);
+    expect(find.textContaining('Review the refund policy'), findsOneWidget);
+    expect(terms(), contains('Under 4 hours · 25%'));
+    expect(terms(), isNot(contains('0 hours')));
+  });
+
   testWidgets('changed price stops payment until reviewed again', (
     tester,
   ) async {
@@ -999,6 +1039,7 @@ class _Repository
   List<OpenQueueBooking> bookings = [];
   int bookCalls = 0;
   int price = 13000;
+  OpenQueueCancellationPolicy? policy;
   bool quoteFails = false;
   OpenQueueRole? bookedRole;
   Completer<OpenQueueBooking>? pending;
@@ -1024,6 +1065,7 @@ class _Repository
       reliabilityDepositBps: 0,
       reliabilityDepositFils: 0,
       totalFils: price,
+      cancellationPolicy: policy,
       policyVersionId: 'policy-1',
     );
   }

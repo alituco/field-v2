@@ -467,8 +467,9 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
         if (!shown.hasSameCheckoutTermsAs(latest)) {
           setState(() {
             _preview = latest;
-            _error =
-                'Your booking terms changed. Review the updated total and deposit, then confirm again.';
+            _error = shown.cancellationPolicy != latest.cancellationPolicy
+                ? 'Your booking terms changed. Review the refund policy and total, then confirm again.'
+                : 'Your booking terms changed. Review the updated total and deposit, then confirm again.';
           });
           await _replacePaymentSession(latest, ++_loadGeneration);
           return;
@@ -1142,7 +1143,12 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
                       style: bookingText(12),
                     ),
                   const SizedBox(height: 9),
-                  if (_refund == null) const FieldrushRefundPolicyNotice(),
+                  if (_refund == null &&
+                      preview != null &&
+                      preview.matchFeeFils > 0)
+                    FieldrushRefundPolicyNotice(
+                      policy: preview.cancellationPolicy,
+                    ),
                   if (_refund == null) ...[
                     const SizedBox(height: 7),
                     FieldrushBookingPolicyNotice(

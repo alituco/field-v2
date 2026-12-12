@@ -106,3 +106,10 @@ test("organizer correction accepts match evidence but never manual rating inputs
   assert.throws(() => parseSeasonZeroResolution({ resolution: { ...resolution, events: [{ type: "JOIN", second: 100, skill_rating: 2000 }] } }), /participation events only/);
   assert.throws(() => parseSeasonZeroResolution({ resolution: { ...resolution, played_seconds: -1 } }), /whole-number/);
 });
+
+test("a full 11v11 rebalance fits one operation", () => {
+  const moves = Array.from({ length: 22 }, (_, index) => ({ profile_id: String(index), to_team: index % 2 ? "WHITE" : "BLACK", consented: true }));
+  const request = { action: "rebalance", requestId: "request", reason: "All players consented", moves };
+  assert.equal(parseSeasonZeroRebalance(request).length, 22);
+  assert.throws(() => parseSeasonZeroRebalance({ ...request, moves: [...moves, { ...moves[0], profile_id: "extra" }] }));
+});

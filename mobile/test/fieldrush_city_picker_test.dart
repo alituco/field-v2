@@ -40,6 +40,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(last);
       await tester.pump();
+      expect(repository.saved, isEmpty);
+      final confirm = find.byKey(const ValueKey('city-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pump();
       expect(repository.saved, ['city-13']);
       expect(tester.widget<ListTile>(last).onTap, isNull);
       expect(
@@ -55,6 +61,32 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final payment in [true, false]) {
+    testWidgets(
+      'city change blocked by ${payment ? 'payment' : 'booking'} before selection',
+      (tester) async {
+        final repository = _Guarded(payment);
+        await _showPicker(tester, repository);
+        expect(
+          find.text(
+            payment
+                ? 'Wait for your payment to finish'
+                : 'Finish your game first',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text(payment ? 'View payments' : 'View booking'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('city-option-bahrain')), findsNothing);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(repository.saved, isEmpty);
+      },
+    );
+  }
 
   testWidgets(
     'city loading retry shows only available cities and cancellation does not save',
@@ -138,4 +170,13 @@ class _Cities extends Fake implements FieldrushCityRepository {
     saved.add(id);
     return pending?.future ?? cities.singleWhere((city) => city.id == id);
   }
+}
+
+class _Guarded extends _Cities implements CityChangeGuard {
+  _Guarded(this.payment)
+    : super(cities: [FieldrushCity.phoenix, FieldrushCity.bahrain]);
+  final bool payment;
+  @override
+  Future<CityChangeLock?> loadChangeLock() async =>
+      CityChangeLock(payment: payment, gameId: 'test');
 }

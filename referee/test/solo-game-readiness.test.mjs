@@ -38,3 +38,12 @@ test("malformed new metadata cannot silently permit a small match", () => {
   }
   assert.equal(soloGameReadiness(configured(2), 15).minimumReached, false);
 });
+
+test("smaller and larger kickoff lineups respect the saved per-team capacity", () => {
+  for (let size = 5; size <= 11; size++) {
+    const game = { ...configured(size), capacity: size * 2 };
+    assert.equal(soloStarterLineupReady(game, size, size), true);
+    assert.equal(soloStarterLineupReady(game, size + 1, size - 1), false);
+    assert.equal(soloStarterLineupReady(game, 1, size - 2), false);
+  }
+});

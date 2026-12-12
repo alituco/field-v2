@@ -89,7 +89,8 @@ async function verifyFeed(verifierUserId: string) {
         authenticated.rpc("list_open_queue_fixture_games"),
         admin.from("open_queue_games").select(
           "id,status,starts_at,white_score,black_score,goalkeeper_capacity,defender_capacity,midfielder_capacity,attacker_capacity,solo_fixture_visibility()",
-        ).is("solo_fixture_visibility", null).order("starts_at"),
+        ).eq("market_city_id", "phoenix").is("solo_fixture_visibility", null)
+          .order("starts_at"),
         admin.from("open_queue_bookings").select(
           "id,game_id,profile_id,role,team,status",
         ).eq("status", "CONFIRMED"),
@@ -117,7 +118,7 @@ async function verifyFeed(verifierUserId: string) {
 
   assert(
     feed.length === games.length,
-    "The feed does not match the number of visible solo games.",
+    "The feed does not match the default city's visible solo games.",
   );
   assert(feed.length > 0, "The solo Fixtures feed is empty.");
   assert(
