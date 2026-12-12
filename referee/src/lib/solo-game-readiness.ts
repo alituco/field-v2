@@ -20,8 +20,9 @@ export function soloGameReadiness(game: SoloParticipationRules, confirmedCount: 
 }
 
 export function soloStarterLineupReady(game: SoloParticipationRules, white: number, black: number): boolean {
-  if (!Number.isInteger(white) || !Number.isInteger(black) || white < 1 || black < 1 || white > 7 || black > 7) return false;
   const rules = soloGameReadiness(game, white + black);
+  const perSide = rules.capacity / 2;
+  if (!Number.isInteger(white) || !Number.isInteger(black) || white < 1 || black < 1 || white > perSide || black > perSide) return false;
   if (rules.configurable) return rules.minimumReached;
   return game.ratingPolicyId !== "field-sr-season0-v2" || white >= 5 && black >= 5;
 }

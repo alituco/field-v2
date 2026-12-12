@@ -107,7 +107,7 @@ void main() {
   }
 
   testWidgets(
-    'preferred city scopes discovery and browsing never changes preference',
+    'preferred city scopes discovery and only changes from account settings',
     (tester) async {
       final repository = _CityGamesRepository(
         upcoming: [
@@ -139,9 +139,9 @@ void main() {
         find.byKey(const ValueKey('solo-fixture-phoenix-game')),
         findsNothing,
       );
-      await tester.tap(find.byKey(const ValueKey('fixtures-city-picker')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Phoenix, AZ'));
+      expect(find.byKey(const ValueKey('fixtures-city-picker')), findsNothing);
+      cities.selected = FieldrushCity.phoenix;
+      fieldrushCityRevision.value++;
       await tester.pumpAndSettle();
       expect(repository.requestedCity, 'phoenix');
       expect(
@@ -149,6 +149,7 @@ void main() {
         findsOneWidget,
       );
       expect(cities.savedCities, isEmpty);
+      cities.selected = _CitiesRepository.newYork;
       fieldrushCityRevision.value++;
       await tester.pumpAndSettle();
       expect(repository.requestedCity, 'new-york');
@@ -608,9 +609,8 @@ void main() {
     expect(find.byKey(const ValueKey('fixtures-next-day')), findsNothing);
     expect(find.text('Clan games are coming soon'), findsNothing);
     expect(find.text('COMING SOON'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('fixtures-city-picker')));
-    await tester.pumpAndSettle();
-    expect(find.text('Phoenix, AZ'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('fixtures-city-picker')), findsNothing);
+    expect(find.text('Phoenix, AZ'), findsOneWidget);
     expect(find.textContaining('Austin'), findsNothing);
     expect(find.textContaining('Tuesday'), findsNothing);
   });
@@ -762,7 +762,7 @@ void main() {
     await _pump(tester, repository);
     expect(find.byKey(const ValueKey('solo-fixture-booked')), findsOneWidget);
     expect(find.text('View game'), findsOneWidget);
-    expect(find.text('Join game'), findsNothing);
+    expect(find.textContaining('Join · '), findsNothing);
     expect(find.textContaining('YOU’RE IN'), findsOneWidget);
   });
 
@@ -797,7 +797,7 @@ void main() {
       expect(find.text('4'), findsOneWidget);
       expect(find.textContaining('1230 SR'), findsOneWidget);
       expect(find.text('PLAYED'), findsOneWidget);
-      expect(find.text('Join game'), findsNothing);
+      expect(find.textContaining('Join · '), findsNothing);
     },
   );
 
@@ -820,7 +820,7 @@ void main() {
     );
     expect(find.text('UNDER REVIEW'), findsOneWidget);
     expect(find.text('White'), findsNothing);
-    expect(find.text('Join game'), findsNothing);
+    expect(find.textContaining('Join · '), findsNothing);
     expect(find.textContaining('Admin review'), findsOneWidget);
   });
 
@@ -904,8 +904,8 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 12));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('solo-fixture-live')), findsOneWidget);
-    expect(find.text('Phoenix, AZ'), findsOneWidget);
+    expect(find.byKey(const ValueKey('solo-fixture-live')), findsNothing);
+    expect(find.text('Phoenix, AZ'), findsNothing);
     expect(find.textContaining('your city'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
     expect(
@@ -917,7 +917,7 @@ void main() {
     cities.preferred.complete(_CitiesRepository.newYork);
     cities.options.complete([_CitiesRepository.newYork]);
     await tester.pumpAndSettle();
-    expect(find.text('Phoenix, AZ'), findsOneWidget);
+    expect(find.text('Phoenix, AZ'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1003,7 +1003,7 @@ void main() {
       (tester) async {
         final repository = _Repository(fixtures: [_game('same-game')]);
         await _pump(tester, repository);
-        expect(find.text('Join game'), findsOneWidget);
+        expect(find.textContaining('Join · '), findsOneWidget);
         final pending = Completer<List<OpenQueueGame>>();
         repository.fail = !stalled;
         repository.fixtureResponse = stalled ? pending : null;
@@ -1016,7 +1016,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('0 SPOTS LEFT'), findsOneWidget);
-        expect(find.text('Join game'), findsNothing);
+        expect(find.textContaining('Join · '), findsNothing);
         if (stalled) {
           pending.complete([
             _game('same-game', status: 'LIVE', white: 2, black: 1),
@@ -1032,7 +1032,7 @@ void main() {
           repository.discoveryResponse = retry;
           await _pump(tester, repository, activation: 2);
           expect(find.text('0 SPOTS LEFT'), findsOneWidget);
-          expect(find.text('Join game'), findsNothing);
+          expect(find.textContaining('Join · '), findsNothing);
           retry.complete(repository.upcoming);
           await tester.pumpAndSettle();
         }
@@ -1113,23 +1113,26 @@ void main() {
       repository.fixtureResponse = fixtures;
       repository.discoveryResponse = discovery;
       repository.bookingResponse = bookings;
-      await tester.tap(find.byKey(const ValueKey('fixtures-city-picker')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Phoenix, AZ'));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fixtures-city-picker')), findsNothing);
+      cities.selected = FieldrushCity.phoenix;
+      fieldrushCityRevision.value++;
+      await tester.pump();
       expect(
         find.byKey(const ValueKey('solo-fixture-phoenix-live')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('solo-fixture-new-york-live')),
         findsNothing,
       );
-      expect(find.text('Phoenix, AZ'), findsOneWidget);
       fixtures.complete(repository.fixtures);
       discovery.complete([]);
       bookings.complete([]);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('solo-fixture-phoenix-live')),
+        findsOneWidget,
+      );
       expect(cities.savedCities, isEmpty);
       expect(tester.takeException(), isNull);
     },
@@ -1419,8 +1422,9 @@ class _CitiesRepository implements FieldrushCityRepository {
     FieldrushCity.phoenix,
     newYork,
   ];
+  FieldrushCity selected = newYork;
   @override
-  Future<FieldrushCity> loadPreferredCity() async => newYork;
+  Future<FieldrushCity> loadPreferredCity() async => selected;
   @override
   Future<FieldrushCity> setPreferredCity(String id) async {
     savedCities.add(id);

@@ -108,6 +108,17 @@ class _DashboardHomeState extends State<DashboardHome>
   bool _refreshingCurrentGame = false;
   int _idleRefreshTicks = 0;
   FieldrushCity _city = FieldrushCity.phoenix;
+  bool _cityLoaded = false;
+
+  void _onCityChanged() {
+    _games = [];
+    _fixtureGames = [];
+    _bookings = [];
+    _party = null;
+    _notifications = [];
+    _cityLoaded = false;
+    _load();
+  }
 
   @override
   void initState() {
@@ -115,7 +126,7 @@ class _DashboardHomeState extends State<DashboardHome>
     WidgetsBinding.instance.addObserver(this);
     _ratingTrack = widget.ratingTrackController?.value ?? RatingTrack.outfield;
     widget.ratingTrackController?.addListener(_syncRatingTrack);
-    fieldrushCityRevision.addListener(_load);
+    fieldrushCityRevision.addListener(_onCityChanged);
     fieldrushActivityRevision.addListener(_load);
     fieldrushActivityOpenRequested.addListener(_openRequestedActivity);
     WidgetsBinding.instance.addPostFrameCallback(
@@ -165,7 +176,7 @@ class _DashboardHomeState extends State<DashboardHome>
     fieldrushActivityOpenRequested.removeListener(_openRequestedActivity);
     _partySubscription?.cancel();
     _gameRefreshTimer?.cancel();
-    fieldrushCityRevision.removeListener(_load);
+    fieldrushCityRevision.removeListener(_onCityChanged);
     super.dispose();
   }
 
@@ -450,6 +461,10 @@ class _DashboardHomeState extends State<DashboardHome>
             ? FieldrushCity.phoenix
             : await cityRepository.loadPreferredCity().timeout(extraTimeout);
         if (!current()) return;
+        publish(() {
+          _city = city;
+          _cityLoaded = true;
+        });
         final games =
             await (openQueue is OpenQueueCityRepository
                     ? (openQueue as OpenQueueCityRepository).listCityGames(
@@ -881,16 +896,17 @@ class _DashboardHomeState extends State<DashboardHome>
         : <String, OpenQueueGame>{};
     final bookings = _activeBookings([
       for (final booking in _bookings)
-        booking.copyWith(
-          game:
-              booking.game.status == 'LIVE' &&
-                  const [
-                    'OPEN',
-                    'FULL',
-                  ].contains(currentGames[booking.gameId]?.status)
-              ? null
-              : currentGames[booking.gameId],
-        ),
+        if (booking.game.belongsToCity(_city.id, _city.timezone))
+          booking.copyWith(
+            game:
+                booking.game.status == 'LIVE' &&
+                    const [
+                      'OPEN',
+                      'FULL',
+                    ].contains(currentGames[booking.gameId]?.status)
+                ? null
+                : currentGames[booking.gameId],
+          ),
     ]);
     final list = <_UpcomingHomeGame>[
       for (final booking in bookings)
@@ -901,7 +917,8 @@ class _DashboardHomeState extends State<DashboardHome>
           _UpcomingHomeGame.solo(booking),
       if (_fixturesSnapshotVersion > _bookingsSnapshotVersion)
         for (final game in _fixtureGames)
-          if (game.myBookingId != null &&
+          if (game.belongsToCity(_city.id, _city.timezone) &&
+              game.myBookingId != null &&
               (game.status.toUpperCase() == 'LIVE' ||
                   game.hasPendingOperationalResolution) &&
               !bookings.any((b) => b.gameId == game.id))
@@ -980,6 +997,7 @@ class _DashboardHomeState extends State<DashboardHome>
                     profile: profile,
                     rating: _rating,
                     ratingUnavailable: _rating == null,
+                    cityName: _cityLoaded ? _city.displayName : null,
                     onProfile: widget.onOpenProfile,
                     onSearch: () => _discovery(search: true),
                     onActivity: _discovery,

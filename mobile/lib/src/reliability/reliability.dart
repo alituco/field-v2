@@ -239,12 +239,12 @@ class ReliabilityPolicyDisplay {
                 minimumHoursBeforeKickoff:
                     rule['minimumHoursBeforeKickoff'] == null
                     ? null
-                    : _int(rule['minimumHoursBeforeKickoff']),
+                    : _hours(rule['minimumHoursBeforeKickoff']),
                 maximumHoursBeforeKickoff: switch (key) {
-                  'late' => _int(
+                  'late' => _hours(
                     _map(cancellations?['early'])?['minimumHoursBeforeKickoff'],
                   ),
-                  'veryLate' => _int(
+                  'veryLate' => _hours(
                     _map(cancellations?['late'])?['minimumHoursBeforeKickoff'],
                   ),
                   _ => null,
@@ -278,8 +278,8 @@ class ReliabilityCancellationRule {
   });
   final String code;
   final int strikes;
-  final int? minimumHoursBeforeKickoff;
-  final int? maximumHoursBeforeKickoff;
+  final num? minimumHoursBeforeKickoff;
+  final num? maximumHoursBeforeKickoff;
 }
 
 class ReliabilitySanctionRule {
@@ -486,6 +486,12 @@ String? _string(Object? value) {
   if (value == null) return null;
   final result = value.toString().trim();
   return result.isEmpty ? null : result;
+}
+
+num? _hours(Object? value) {
+  final hours = num.tryParse(value?.toString() ?? '');
+  if (hours == null || !hours.isFinite) return null;
+  return hours == hours.truncate() ? hours.truncate() : hours;
 }
 
 int _int(Object? value) {

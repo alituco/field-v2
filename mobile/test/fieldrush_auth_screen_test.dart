@@ -6,6 +6,9 @@ import 'package:field/src/auth/auth_repository.dart';
 import 'package:field/src/auth/fieldrush_account.dart';
 import 'package:field/src/auth/fieldrush_auth_screen.dart';
 import 'package:field/src/auth/fieldrush_phone_field.dart';
+import 'package:field/src/auth/fieldrush_signup_steps.dart';
+import 'package:field/src/markets/fieldrush_city.dart';
+import 'package:field/src/markets/fieldrush_city_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -48,6 +51,42 @@ void main() {
       await _pump(
         tester,
         repo,
+        account: FieldrushAccount(
+          phone: '+97333333333',
+          phoneVerified: true,
+          skillAssessmentRequired: true,
+          draft: AccountDraft.fromJson(
+            _completeDraft
+                .copyWith(skillAssessment: SkillAssessment.casual)
+                .toJson()
+              ..remove('signup_city_id'),
+          ),
+        ),
+      );
+      await capture('signup-location');
+      await _tap(tester, 'fieldrush-city-manual');
+      await _tap(tester, 'fieldrush-city-bahrain');
+      await capture('signup-manual');
+      await _tap(tester, 'fieldrush-continue');
+      await capture('signup-city-review');
+      await _dispose(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepaintBoundary(
+            key: const Key('fieldrush-auth-screenshot'),
+            child: FieldrushSignupNotifications(
+              cityId: 'bahrain',
+              answer: (_) async {},
+              onDone: () {},
+            ),
+          ),
+        ),
+      );
+      await capture('signup-notifications');
+      await _dispose(tester);
+      await _pump(
+        tester,
+        repo,
         size: const Size(390, 1100),
         account: FieldrushAccount(
           phone: '+16025550148',
@@ -68,6 +107,10 @@ void main() {
     expect(
       normalizeFieldrushPhone('07400123456', country: IsoCode.GB),
       '+447400123456',
+    );
+    expect(
+      normalizeFieldrushPhone('3333 3333', country: IsoCode.BH),
+      '+97333333333',
     );
     expect(normalizeFieldrushPhone('123'), isNull);
     expect(normalizeFieldrushPhone('not a phone'), isNull);
@@ -560,6 +603,23 @@ void main() {
     await _tap(tester, 'fieldrush-skill-intermediate');
     await _tap(tester, 'fieldrush-continue');
     expect(repo.savedDrafts.last.skillAssessment, SkillAssessment.intermediate);
+    expect(find.text('Find games\nnear you'), findsOneWidget);
+    await _tap(tester, 'fieldrush-city-manual');
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('fieldrush-continue')))
+          .onPressed,
+      isNull,
+    );
+    await _tap(tester, 'fieldrush-city-bahrain');
+    await _tap(tester, 'fieldrush-continue');
+    expect(repo.savedDrafts.last.signupCityId, 'bahrain');
+    expect(find.text('Bahrain'), findsOneWidget);
+    await _tap(tester, 'fieldrush-edit-city');
+    await _tap(tester, 'fieldrush-city-phoenix');
+    await _tap(tester, 'fieldrush-continue');
+    expect(repo.savedDrafts.last.signupCityId, 'phoenix');
+    expect(find.text('Phoenix, Arizona'), findsOneWidget);
     expect(find.text('Look\nright?'), findsOneWidget);
     expect(repo.completedCount, 0);
     expect(find.byType(CheckboxListTile), findsNothing);
@@ -574,6 +634,7 @@ void main() {
     await _tap(tester, 'fieldrush-continue');
     expect(repo.completedCount, 1);
     expect(repo.account.draft.skillAssessment, SkillAssessment.intermediate);
+    expect(repo.account.draft.signupCityId, 'phoenix');
     expect(find.text('Look\nright?'), findsNothing);
     expect(find.byKey(const Key('fieldrush-signing-in')), findsOneWidget);
     expect(find.text('Let’s go'), findsNothing);
@@ -602,6 +663,8 @@ void main() {
       expect(find.byKey(const Key('fieldrush-skill-not_sure')), findsNothing);
       await _tap(tester, 'fieldrush-skill-skip');
       expect(repo.savedDrafts.single.skillAssessment, SkillAssessment.notSure);
+      expect(find.byKey(const Key('fieldrush-city-phoenix')), findsOneWidget);
+      await _tap(tester, 'fieldrush-continue');
       expect(find.text('Look\nright?'), findsOneWidget);
       await _dispose(tester);
 
@@ -621,6 +684,93 @@ void main() {
       await _dispose(tester);
     },
   );
+
+  for (final region in ['phoenix', 'bahrain', 'outside', 'failed', 'denied']) {
+    testWidgets(
+      'Location $region keeps selection voluntary and allows correction',
+      (tester) async {
+        const channel = MethodChannel('fieldrush/signup_location');
+        final calls = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            calls.add(call.method);
+            return region;
+          },
+        );
+        final repo = _AccountRepository();
+        final draft = AccountDraft.fromJson(
+          {..._completeDraft.toJson()}..remove('signup_city_id'),
+        );
+        await _pump(
+          tester,
+          repo,
+          account: FieldrushAccount(
+            phone: '+97333333333',
+            phoneVerified: true,
+            draft: draft,
+          ),
+        );
+        expect(calls, isEmpty);
+        await _tap(tester, 'fieldrush-city-detect');
+        expect(calls, ['detectRegion']);
+        if (region == 'denied' || region == 'failed') {
+          expect(
+            find.text(
+              region == 'denied' ? 'Location\nis off' : 'Couldn’t\nfind you',
+            ),
+            findsOneWidget,
+          );
+          await _tap(tester, 'fieldrush-city-manual');
+        }
+        if (region == 'phoenix' || region == 'bahrain') {
+          expect(
+            find.text(
+              region == 'phoenix'
+                  ? 'Playing in\nPhoenix'
+                  : 'Playing in\nBahrain',
+            ),
+            findsOneWidget,
+          );
+        } else {
+          expect(
+            tester
+                .widget<FilledButton>(
+                  find.byKey(const Key('fieldrush-continue')),
+                )
+                .onPressed,
+            isNull,
+          );
+        }
+        expect(repo.savedDrafts, isEmpty);
+        final chosen = region == 'bahrain' ? 'phoenix' : 'bahrain';
+        await _tap(tester, 'fieldrush-city-$chosen');
+        repo.saveError = StateError('Network request failed');
+        await _tap(tester, 'fieldrush-continue');
+        expect(find.textContaining('offline'), findsWidgets);
+        repo.saveError = null;
+        await _tap(tester, 'fieldrush-continue');
+        expect(repo.savedDrafts.single.signupCityId, chosen);
+        await _dispose(tester);
+        await _pump(
+          tester,
+          repo,
+          account: FieldrushAccount(
+            phone: '+97333333333',
+            phoneVerified: true,
+            draft: AccountDraft.fromJson(repo.savedDrafts.single.toJson()),
+          ),
+        );
+        expect(find.text('Look\nright?'), findsOneWidget);
+        expect(
+          find.text(chosen == 'phoenix' ? 'Phoenix, Arizona' : 'Bahrain'),
+          findsOneWidget,
+        );
+        expect(calls, ['detectRegion']);
+        await _dispose(tester);
+      },
+    );
+  }
 
   testWidgets('assessment edit can be cancelled or saved before completion', (
     tester,
@@ -680,7 +830,7 @@ void main() {
       expect(repo.savedDrafts, isEmpty);
       repo.saveError = null;
       await _tap(tester, 'fieldrush-continue');
-      expect(find.text('Look\nright?'), findsOneWidget);
+      expect(find.byKey(const Key('fieldrush-city-phoenix')), findsOneWidget);
       expect(repo.savedDrafts.single.skillAssessment, SkillAssessment.beginner);
       await _dispose(tester);
     },
@@ -834,6 +984,7 @@ void main() {
 }
 
 final _completeDraft = AccountDraft(
+  signupCityId: 'phoenix',
   firstName: 'Jordan',
   lastName: 'Alvarez',
   username: 'jordan.plays',
@@ -881,6 +1032,7 @@ Future<void> _pump(
         child: FieldrushAuthScreen(
           authRepository: auth ?? _AuthRepository(),
           accountRepository: repo,
+          cityRepository: _Cities(),
           account: account,
           onOnboardingCompleted: onCompleted ?? () {},
         ),
@@ -921,6 +1073,20 @@ Future<void> _dispose(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump();
   expect(tester.takeException(), isNull);
+}
+
+class _Cities extends Fake implements FieldrushCityRepository {
+  @override
+  Future<List<FieldrushCity>> listCities() async => const [
+    FieldrushCity.phoenix,
+    FieldrushCity(
+      id: 'bahrain',
+      displayName: 'Bahrain',
+      state: 'BH',
+      countryCode: 'BH',
+      timezone: 'Asia/Bahrain',
+    ),
+  ];
 }
 
 class _AuthRepository implements AuthRepository {

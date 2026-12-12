@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -2279,8 +2280,10 @@ class _FormationLineupsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final homePlayers = _visibleLineup(fixture.homeLineup);
-    final awayPlayers = _visibleLineup(fixture.awayLineup);
+    final homeRows = _formationRows(fixture.homeLineup);
+    final awayRows = _formationRows(fixture.awayLineup);
+    final rowsPerSide = math.max(3, math.max(homeRows.length, awayRows.length));
+    final rowHeight = 66 + MediaQuery.textScalerOf(context).scale(18);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -2317,7 +2320,7 @@ class _FormationLineupsPanel extends StatelessWidget {
           const SizedBox(height: 5),
           Text(
             fixture.teamRatingSpread == null
-                ? 'Both 6-a-side formations, including each keeper.'
+                ? 'Both teams and their positions.'
                 : 'Balanced to a ${fixture.teamRatingSpread} SR average spread.',
             style: const TextStyle(
               color: fieldGray500,
@@ -2326,15 +2329,15 @@ class _FormationLineupsPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          AspectRatio(
-            aspectRatio: 0.5,
+          SizedBox(
+            height: 88 + 2 * rowsPerSide * rowHeight,
             child: _FormationPitch(
               homeName: fixture.homeClan.name,
               awayName: fixture.awayClan?.name ?? 'Away Team',
               homeAverage: fixture.homeAveragePlayerRating,
               awayAverage: fixture.awayAveragePlayerRating,
-              homePlayers: _formationEntries(homePlayers),
-              awayPlayers: _formationEntries(awayPlayers),
+              homeRows: homeRows,
+              awayRows: awayRows,
               onOpenProfile: onOpenProfile,
             ),
           ),
@@ -2350,8 +2353,8 @@ class _FormationPitch extends StatelessWidget {
     required this.awayName,
     required this.homeAverage,
     required this.awayAverage,
-    required this.homePlayers,
-    required this.awayPlayers,
+    required this.homeRows,
+    required this.awayRows,
     required this.onOpenProfile,
   });
 
@@ -2359,8 +2362,8 @@ class _FormationPitch extends StatelessWidget {
   final String awayName;
   final int? homeAverage;
   final int? awayAverage;
-  final List<_FormationEntry> homePlayers;
-  final List<_FormationEntry> awayPlayers;
+  final List<List<_FormationEntry>> homeRows;
+  final List<List<_FormationEntry>> awayRows;
   final ValueChanged<String> onOpenProfile;
 
   @override
@@ -2391,15 +2394,13 @@ class _FormationPitch extends StatelessWidget {
                   children: [
                     Expanded(
                       child: _TeamFormation(
-                        entries: homePlayers,
-                        direction: _FormationDirection.down,
+                        rows: homeRows,
                         onOpenProfile: onOpenProfile,
                       ),
                     ),
                     Expanded(
                       child: _TeamFormation(
-                        entries: awayPlayers,
-                        direction: _FormationDirection.up,
+                        rows: awayRows.reversed,
                         onOpenProfile: onOpenProfile,
                       ),
                     ),
@@ -2424,22 +2425,15 @@ class _FormationPitch extends StatelessWidget {
   }
 }
 
-enum _FormationDirection { down, up }
-
 class _TeamFormation extends StatelessWidget {
-  const _TeamFormation({
-    required this.entries,
-    required this.direction,
-    required this.onOpenProfile,
-  });
+  const _TeamFormation({required this.rows, required this.onOpenProfile});
 
-  final List<_FormationEntry> entries;
-  final _FormationDirection direction;
+  final Iterable<List<_FormationEntry>> rows;
   final ValueChanged<String> onOpenProfile;
 
   @override
   Widget build(BuildContext context) {
-    if (entries.isEmpty) {
+    if (rows.isEmpty) {
       return const Center(
         child: Text(
           'LINEUP PENDING',
@@ -2453,24 +2447,19 @@ class _TeamFormation extends StatelessWidget {
       );
     }
 
-    const orderedRoles = ['GK', 'DEF', 'MID', 'ATT'];
-    final roles = direction == _FormationDirection.down
-        ? orderedRoles
-        : orderedRoles.reversed.toList();
-
     return Column(
       children: [
-        for (final role in roles)
+        for (final row in rows)
           Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                for (final entry in entries.where(
-                  (entry) => entry.role == role,
-                ))
-                  _FormationPlayerMarker(
-                    entry: entry,
-                    onTap: () => onOpenProfile(entry.player.id),
+                for (final entry in row)
+                  Flexible(
+                    child: _FormationPlayerMarker(
+                      entry: entry,
+                      onTap: () => onOpenProfile(entry.player.id),
+                    ),
                   ),
               ],
             ),
@@ -2681,10 +2670,17 @@ class _FormationEntry {
   final String role;
 }
 
-List<FixtureLineupPlayer> _visibleLineup(List<FixtureLineupPlayer> players) {
+List<List<_FormationEntry>> _formationRows(List<FixtureLineupPlayer> players) {
   final played = players.where((player) => player.played).toList();
-  final visible = played.isEmpty ? players : played;
-  return visible.take(7).toList();
+  final entries = _formationEntries(played.isEmpty ? players : played);
+  final rows = <List<_FormationEntry>>[];
+  for (final role in ['GK', 'DEF', 'MID', 'ATT']) {
+    final group = entries.where((entry) => entry.role == role).toList();
+    for (var i = 0; i < group.length; i += 4) {
+      rows.add(group.sublist(i, math.min(i + 4, group.length)));
+    }
+  }
+  return rows;
 }
 
 List<_FormationEntry> _formationEntries(List<FixtureLineupPlayer> players) {

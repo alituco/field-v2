@@ -1,3 +1,8 @@
+import { parseSoloCancellation, type SoloCancellation } from "./solo-cancellation.ts";
+
+export const SOLO_TEAM_SIZES = [5, 6, 7, 8, 9, 10, 11] as const;
+export const MAX_SOLO_PLAYERS = 2 * Math.max(...SOLO_TEAM_SIZES);
+
 export type SoloFormation = {
   goalkeepersPerSide: number;
   defendersPerSide: number;
@@ -8,25 +13,30 @@ export const DEFAULT_SOLO_FORMATION: SoloFormation = {
   goalkeepersPerSide: 1, defendersPerSide: 2, attackersPerSide: 4,
 };
 
-/** Seven-a-side always reserves one keeper; the six outfield spots are configurable. */
+export function soloTeamSize(formation: SoloFormation) {
+  return formation.goalkeepersPerSide + formation.defendersPerSide + formation.attackersPerSide;
+}
+
 export function parseSoloFormation(body: Record<string, unknown>, useDefaults = false): SoloFormation {
   const read = (key: keyof SoloFormation, label: string) => {
     const value = body[key] === undefined && useDefaults ? DEFAULT_SOLO_FORMATION[key] : body[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 6) {
-      throw new Error(`${label} per team must be a whole number from 0 to 6.`);
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 10) {
+      throw new Error(`${label} per team must be a whole number from 0 to 10.`);
     }
     return value;
   };
   const goalkeepersPerSide = read("goalkeepersPerSide", "Goalkeepers");
   const defendersPerSide = read("defendersPerSide", "Defenders");
   const attackersPerSide = read("attackersPerSide", "Attackers");
-  if (goalkeepersPerSide !== 1) throw new Error("Seven-a-side games require exactly one goalkeeper per team.");
-  if (defendersPerSide + attackersPerSide !== 6) throw new Error("Defenders and attackers must add up to six players per team.");
+  if (goalkeepersPerSide !== 1) throw new Error("Solo games require exactly one goalkeeper per team.");
+  const outfield = defendersPerSide + attackersPerSide;
+  if (outfield < 4 || outfield > 10) throw new Error("Choose 4 to 10 outfield players per team.");
   return { goalkeepersPerSide, defendersPerSide, attackersPerSide };
 }
 
 export type AdminSoloGameCreateInput = SoloFormation & {
   minimumPlayers: number;
+  cancellationOverride?: SoloCancellation | null;
   fieldId: string;
   matchDate: string;
   startsAt: string;
@@ -39,9 +49,9 @@ export type AdminSoloGameCreateInput = SoloFormation & {
 
 export const DEFAULT_SOLO_MINIMUM_PLAYERS = 10;
 
-export function parseSoloMinimumPlayers(value: unknown = DEFAULT_SOLO_MINIMUM_PLAYERS): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 2 || value > 14) {
-    throw new Error("Minimum players must be a whole number from 2 to 14, counting both teams together.");
+export function parseSoloMinimumPlayers(value: unknown = DEFAULT_SOLO_MINIMUM_PLAYERS, capacity = MAX_SOLO_PLAYERS): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 2 || value > capacity) {
+    throw new Error(`Minimum players must be a whole number from 2 to ${capacity}, counting both teams together.`);
   }
   return value;
 }
@@ -165,9 +175,11 @@ export function parseAdminSoloGameCreateInput(
   if (highestDivision > lowestDivision) {
     throw new Error("Highest division must be less than or equal to lowest division.");
   }
+  const formation = parseSoloFormation(body, true);
   return {
     fieldId: parseSavedFieldId(body.fieldId),
-    minimumPlayers: parseSoloMinimumPlayers(body.minimumPlayers),
+    ...("cancellationOverride" in body ? { cancellationOverride: parseSoloCancellation(body.cancellationOverride) } : {}),
+    minimumPlayers: parseSoloMinimumPlayers(body.minimumPlayers, soloTeamSize(formation) * 2),
     ...schedule,
     durationMinutes,
     // The ledger retains thousandths internally for legacy BHD compatibility.
@@ -176,7 +188,7 @@ export function parseAdminSoloGameCreateInput(
     ageLabel: cleanText(body.ageLabel, "Age label", 2, 40),
     highestDivision,
     lowestDivision,
-    ...parseSoloFormation(body, true),
+    ...formation,
   };
 }
 

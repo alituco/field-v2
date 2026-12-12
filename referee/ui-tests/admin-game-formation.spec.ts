@@ -10,7 +10,7 @@ const reason = "More attacking places for the Saturday match.";
 
 async function mockGame(page: Page, options: { locked?: boolean; conflict?: boolean } = {}) {
   const writes: Record<string, unknown>[] = [];
-  let formation: AdminGameFormation = { goalkeepersPerSide: 1, defendersPerSide: 3, attackersPerSide: 3, canEdit: !options.locked, lockedReason: options.locked ? "Formation is locked after the first booking or payment attempt. Create a new game to use a different formation." : null };
+  let formation: AdminGameFormation = { minimumPlayers: 10, canResize: true, goalkeepersPerSide: 1, defendersPerSide: 3, attackersPerSide: 3, canEdit: !options.locked, lockedReason: options.locked ? "Formation is locked after the first booking or payment attempt. Create a new game to use a different formation." : null };
   await page.addInitScript(({ key }) => localStorage.setItem(key, JSON.stringify({ access_token: "ui-test-token", refresh_token: "ui-test-refresh", token_type: "bearer", expires_at: 4102444800, user: { id: "00000000-0000-4000-8000-000000000001", aud: "authenticated", app_metadata: { fieldrush_account_type: "staff" } } })), { key: `fieldrush-staff-${project}-auth-v1` });
   await page.route("**/*.supabase.co/**", (route) => route.fulfill({ json: {} }));
   await page.route("**/api/referee/**", async (route) => {
@@ -68,4 +68,15 @@ test("a concurrent booking blocks save and retains the admin’s draft and reaso
   await expect(panel.getByLabel("Reason for the formation change")).toHaveValue(reason);
   await expect(panel.getByLabel("Attackers per team")).toHaveValue("4");
   expect(writes).toHaveLength(1);
+});
+
+test("editing an unbooked game can change its size and displays the saved formation", async ({ page }) => {
+  const writes = await mockGame(page);
+  const panel = page.getByRole("region", { name: "Team formation" });
+  await panel.getByRole("button", { name: "Edit formation" }).click();
+  await panel.getByLabel("Team size").selectOption("9");
+  await panel.getByLabel("Reason for the formation change").fill(reason);
+  await panel.getByRole("button", { name: "Save formation" }).click();
+  await expect(panel.getByText("9v9", { exact: true })).toBeVisible();
+  expect(writes).toEqual([{ goalkeepersPerSide: 1, defendersPerSide: 3, attackersPerSide: 5, reason }]);
 });

@@ -1,3 +1,4 @@
+import { MAX_SOLO_PLAYERS } from "./admin-solo-games.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SeasonZeroMatchState } from "./season-zero-actions";
 
@@ -112,7 +113,7 @@ export function parseMatchRecordRequest(body: unknown): MatchRecordRequest {
   }
   const record: MatchRecordInput = { reason: input.reason.trim() };
   if (input.arrivals !== undefined) {
-    if (!Array.isArray(input.arrivals) || input.arrivals.length < 1 || input.arrivals.length > 14) throw new Error("Choose the booked players whose arrival needs recording.");
+    if (!Array.isArray(input.arrivals) || input.arrivals.length < 1 || input.arrivals.length > MAX_SOLO_PLAYERS) throw new Error("Choose the booked players whose arrival needs recording.");
     const seen = new Set<string>();
     record.arrivals = input.arrivals.map(arrival => {
       if (!object(arrival) || Object.keys(arrival).some(key => !["profile_id", "arrived_at"].includes(key)) ||

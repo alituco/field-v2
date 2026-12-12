@@ -60,6 +60,7 @@ class FieldrushHomeHeader extends StatelessWidget {
     required this.onActivity,
     required this.hasUnread,
     this.ratingUnavailable = false,
+    this.cityName,
     this.now,
   });
 
@@ -70,6 +71,7 @@ class FieldrushHomeHeader extends StatelessWidget {
   final VoidCallback onActivity;
   final bool hasUnread;
   final bool ratingUnavailable;
+  final String? cityName;
   final DateTime? now;
 
   @override
@@ -138,7 +140,9 @@ class FieldrushHomeHeader extends StatelessWidget {
                     ],
                     Expanded(
                       child: Text(
-                        line,
+                        cityName == null
+                            ? line
+                            : '$cityName · ${line.replaceFirst('skill rating', 'SR')}',
                         style: _jakarta(
                           11.5,
                         ).copyWith(fontWeight: FontWeight.w600),
@@ -661,9 +665,14 @@ class _OpenNightRow extends StatelessWidget {
           final compact =
               constraints.maxWidth < 300 ||
               MediaQuery.textScalerOf(context).scale(1) > 1.2;
-          final action = Text(
-            'Take a spot ›',
-            style: _jakarta(11, color: _green),
+          final action = Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(game.priceLabel, style: _outfit(15)),
+              const SizedBox(height: 3),
+              Text('Take a spot ›', style: _jakarta(11, color: _green)),
+            ],
           );
           return Row(
             children: [
@@ -673,7 +682,17 @@ class _OpenNightRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(game.displayTimeLabel, style: _outfit(14)),
+                    Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(game.displayTimeLabel, style: _outfit(14)),
+                        Text(
+                          '${game.capacity ~/ 2}v${game.capacity ~/ 2}',
+                          style: _jakarta(11, color: _green),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     Text(
                       '${(game.capacity - game.confirmedCount).clamp(0, game.capacity)} of ${game.capacity} spots left',

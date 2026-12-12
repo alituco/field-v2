@@ -343,6 +343,22 @@ void main() {
     },
   );
 
+  for (final allow in [true, false]) {
+    test('signup choice $allow suppresses another prompt on booking', () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      messaging.permission = AuthorizationStatus.denied;
+      final controller = create();
+      expect(controller.canOfferSignup('user-a'), isTrue);
+      expect(controller.canOfferSignup('user-b'), isFalse);
+      await controller.answerSignupOffer('user-a', allow: allow);
+      expect(controller.canOfferSignup('user-a'), isFalse);
+      await controller.offerAfterBooking();
+      expect(messaging.permissionRequests, allow ? 1 : 0);
+      expect(registrations(), isEmpty);
+    });
+  }
+
   test(
     'booking permission request is contextual and never repeats denial',
     () async {

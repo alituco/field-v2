@@ -379,6 +379,27 @@ class FieldrushPush extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool canOfferSignup(String owner) =>
+      canEnable &&
+      _client?.auth.currentUser?.id == owner &&
+      _storage?.getBool('push.booking_prompt.$owner') != true &&
+      !(_storage?.getBool('push.opted_in') == true &&
+          _storage?.getString('push.opted_in.user_id') == owner);
+
+  /// A skipped signup offer is a choice too. Keep the explicit retry in
+  /// Settings, but never immediately ask again on the first booking.
+  Future<void> answerSignupOffer(String owner, {required bool allow}) async {
+    if (!canOfferSignup(owner)) return;
+    try {
+      await _storage!.setBool('push.booking_prompt.$owner', true);
+      if (allow && _client?.auth.currentUser?.id == owner && !_loggingOut) {
+        await enableOnThisPhone();
+      }
+    } catch (_) {
+      // Signup succeeded even when this device cannot store push preferences.
+    }
+  }
+
   /// Called from the visible success screen, never at app launch. A dismissed
   /// or denied request is not repeated on every subsequent booking.
   Future<void> offerAfterBooking() async {

@@ -279,7 +279,11 @@ begin
   perform public.admin_save_fieldrush_city(admin_id,'new-york','{"active":false}');
   perform pg_temp.expect(exists(select 1 from jsonb_array_elements(public.list_fieldrush_cities()) catalog where catalog->>'id'='new-york' and catalog->>'active'='false'),'inactive catalog city remains visible for historical ladders');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_city(admin_id,'phoenix','{"active":false}');
+  begin
+    -- Isolate the final active city even when more markets are seeded.
+    -- The expected rejection rolls this setup back with the subtransaction.
+    update public.fieldrush_cities set active=false where id<>'phoenix' and active;
+    perform public.admin_save_fieldrush_city(admin_id,'phoenix','{"active":false}');
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'last active city cannot be deactivated');
   rejected:=false;
@@ -334,11 +338,11 @@ begin
   perform pg_temp.expect((select skill_rating=before_sr from public.fieldrush_player_rating_tracks where profile_id=me and rating_track='GOALKEEPER'),'score correction preserves applied Keeper SR');
   perform set_config('field.match_resolution_control_plane','on',true);
 
-  payload:=public.get_fieldrush_player_ratings(me,date '2027-04-01',date '2027-06-30');
+  payload:=public.get_fieldrush_player_ratings(me,date '2027-04-01',date '2027-08-31');
   perform pg_temp.expect(payload->>'primary_city_id' is null and payload#>>'{ratings,GOALKEEPER,city_rank}' is null
     and payload#>>'{ratings,GOALKEEPER,matches_played}'='0','new season has no primary city, rank or qualifying games');
   perform pg_temp.expect((payload#>>'{ratings,GOALKEEPER,skill_rating}')::integer=before_sr,'new season retains global track SR');
-  perform pg_temp.expect((select starts_on=date '2027-01-01' and ends_on=date '2027-03-31' from fieldrush_rating_private.current_season_bounds('2027-02-02')),'current-season gate follows quarterly rollover');
+  perform pg_temp.expect((select starts_on=date '2026-10-01' and ends_on=date '2027-03-31' from fieldrush_rating_private.current_season_bounds('2027-02-02')),'current-season gate follows the shared launch calendar');
 
   rejected:=false;
   begin update public.player_rating_events set rating_track='OUTFIELD' where source_id=g1 and profile_id=me;

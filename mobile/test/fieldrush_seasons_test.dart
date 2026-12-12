@@ -522,7 +522,7 @@ void main() {
     ),
   ]) {
     testWidgets(
-      'Ranks restores ${scenario.name} on reactivation, not refresh or role change',
+      'Ranks opens global and keeps manual scope until reactivation with ${scenario.name}',
       (tester) async {
         final ratings = _Ratings(
           primaryCityId: scenario.primary,
@@ -542,19 +542,21 @@ void main() {
           cityRepository: cities,
         );
         await _pump(tester, screen(0));
-        expect(ratings.pageScopes.single, (
+        expect(ratings.pageScopes.single, (RatingTrack.outfield, null));
+        await tester.tap(
+          find.byKey(ValueKey('rank-scope-${scenario.expected}')),
+        );
+        await tester.pumpAndSettle();
+        expect(ratings.pageScopes.last, (
           RatingTrack.outfield,
           scenario.expected,
         ));
-        await tester.tap(find.byKey(const ValueKey('ranks-city')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Global').last);
-        await tester.pumpAndSettle();
-        expect(ratings.pageScopes.last, (RatingTrack.outfield, null));
-
         await tester.tap(find.text('Keepers'));
         await tester.pumpAndSettle();
-        expect(ratings.pageScopes.last, (RatingTrack.goalkeeper, null));
+        expect(ratings.pageScopes.last, (
+          RatingTrack.goalkeeper,
+          scenario.expected,
+        ));
         final beforeRefresh = ratings.pageScopes.length;
         await tester
             .widget<FieldrushLeaderboardContent>(
@@ -563,13 +565,13 @@ void main() {
             .onRefresh();
         await tester.pumpAndSettle();
         expect(ratings.pageScopes.length, beforeRefresh + 1);
-        expect(ratings.pageScopes.last, (RatingTrack.goalkeeper, null));
-
-        await _pump(tester, screen(1));
         expect(ratings.pageScopes.last, (
           RatingTrack.goalkeeper,
           scenario.expected,
         ));
+
+        await _pump(tester, screen(1));
+        expect(ratings.pageScopes.last, (RatingTrack.goalkeeper, null));
         expect(tester.takeException(), isNull);
       },
     );

@@ -36,6 +36,45 @@ DateTime gameLocalDateTime(DateTime instant, String timezone) {
   );
 }
 
+// Keep the server's complete set of terms in quote comparisons, even when
+// changing a cutoff has no effect on today's checkout total.
+typedef OpenQueueCancellationPolicy = ({
+  num earlyHours,
+  num lateHours,
+  int earlyRefundBps,
+  int lateRefundBps,
+  int veryLateRefundBps,
+});
+
+OpenQueueCancellationPolicy? _cancellationPolicy(Object? value) {
+  if (value == null) return null; // Quotes from servers before city policies.
+  const invalid = FormatException('Invalid booking cancellation terms.');
+  if (value is! Map) throw invalid;
+  final early = value['earlyHours'];
+  final late = value['lateHours'];
+  if (early is! num ||
+      late is! num ||
+      !early.isFinite ||
+      !late.isFinite ||
+      early <= late ||
+      late < 0) {
+    throw invalid;
+  }
+  int refund(String key) {
+    final bps = value[key];
+    if (bps is! int || bps < 0 || bps > 10000) throw invalid;
+    return bps;
+  }
+
+  return (
+    earlyHours: early,
+    lateHours: late,
+    earlyRefundBps: refund('earlyRefundBps'),
+    lateRefundBps: refund('lateRefundBps'),
+    veryLateRefundBps: refund('veryLateRefundBps'),
+  );
+}
+
 class OpenQueueBookingCostPreview {
   const OpenQueueBookingCostPreview({
     required this.currency,
@@ -47,6 +86,7 @@ class OpenQueueBookingCostPreview {
     required this.reliabilityDepositBps,
     required this.reliabilityDepositFils,
     required this.totalFils,
+    this.cancellationPolicy,
     this.policyVersionId,
     this.replacementOfferExpiresAt,
   });
@@ -60,6 +100,7 @@ class OpenQueueBookingCostPreview {
   final int reliabilityDepositBps;
   final int reliabilityDepositFils;
   final int totalFils;
+  final OpenQueueCancellationPolicy? cancellationPolicy;
   final String? policyVersionId;
   final DateTime? replacementOfferExpiresAt;
 
@@ -82,6 +123,7 @@ class OpenQueueBookingCostPreview {
         reliabilityDepositBps == other.reliabilityDepositBps &&
         reliabilityDepositFils == other.reliabilityDepositFils &&
         totalFils == other.totalFils &&
+        cancellationPolicy == other.cancellationPolicy &&
         policyVersionId == other.policyVersionId;
   }
 
@@ -97,6 +139,7 @@ class OpenQueueBookingCostPreview {
       reliabilityDepositBps: _asInt(json['reliability_deposit_bps']),
       reliabilityDepositFils: _asInt(json['reliability_deposit_fils']),
       totalFils: _asInt(json['total_fils']),
+      cancellationPolicy: _cancellationPolicy(json['cancellation_policy']),
       policyVersionId: _nonEmptyString(json['policy_version_id']),
       replacementOfferExpiresAt: _asDate(json['replacement_offer_expires_at']),
     );
@@ -158,17 +201,15 @@ String roleCapacityLabelForGames(
   Iterable<OpenQueueGame> games,
 ) {
   final capacities = games.map((game) => game.capacityFor(role)).toSet();
+  if (capacities.isEmpty) {
+    return role == OpenQueueRole.goalkeeper
+        ? '1 slot per team'
+        : 'Varies by game';
+  }
   if (capacities.length > 1 || capacities.any((capacity) => capacity.isOdd)) {
     return 'Varies by game';
   }
-  final perTeam = capacities.isNotEmpty
-      ? capacities.single ~/ 2
-      : switch (role) {
-          OpenQueueRole.goalkeeper => 1,
-          OpenQueueRole.defender => 2,
-          OpenQueueRole.attacker => 4,
-          OpenQueueRole.midfielder => 0,
-        };
+  final perTeam = capacities.single ~/ 2;
   return '$perTeam ${perTeam == 1 ? 'slot' : 'slots'} per team';
 }
 
@@ -186,6 +227,7 @@ class OpenQueueGame {
     required this.confirmedCount,
     required this.spots,
     this.minimumPlayers = 10,
+    this.formatVersion,
     this.participationRulesVersion = 's0-standard-v1',
     this.goalkeeperCapacity,
     this.defenderCapacity,
@@ -239,6 +281,7 @@ class OpenQueueGame {
   final int priceFils;
   final String ageLabel;
   final int capacity;
+  final String? formatVersion;
   final int confirmedCount;
 
   /// Saved total required at kickoff and during play; separate from capacity.
@@ -481,14 +524,17 @@ class OpenQueueGame {
 
   bool get hasMyBooking => myBookingId != null;
 
-  // Both formats are constrained server-side. Capacity is included in all
-  // existing feed/booking contracts, including older deployed RPC versions.
-  bool get isFieldrushFormat => capacity == 14;
+  // The modern format keeps its original identifier at every team size.
+  // A 12-player legacy game includes midfielders, a modern 6v6 game does not.
+  bool get isFieldrushFormat => formatVersion == null
+      ? capacity != 12 || midfielderCapacity == 0
+      : formatVersion == 'FIELDRUSH_7V7';
 
   List<OpenQueueRole> get supportedRoles =>
       isFieldrushFormat ? fieldrushOpenQueueRoles : OpenQueueRole.values;
 
   int capacityFor(OpenQueueRole role) {
+    if (isFieldrushFormat && role == OpenQueueRole.midfielder) return 0;
     final saved = switch (role) {
       OpenQueueRole.goalkeeper => goalkeeperCapacity,
       OpenQueueRole.defender => defenderCapacity,
@@ -646,6 +692,7 @@ class OpenQueueGame {
       locationLongitude: _asNullableDouble(json['location_longitude']),
       ageLabel: json['age_label'] as String? ?? 'All ages',
       capacity: _asInt(json['capacity'], fallback: 12),
+      formatVersion: _nonEmptyString(json['format_version']),
       confirmedCount: _asInt(json['confirmed_count']),
       minimumPlayers: _asInt(
         json['minimum_players'],
@@ -720,6 +767,7 @@ class OpenQueueGame {
       locationLongitude: _asNullableDouble(json['location_longitude']),
       ageLabel: json['age_label'] as String? ?? 'All ages',
       capacity: _asInt(json['capacity'], fallback: 12),
+      formatVersion: _nonEmptyString(json['format_version']),
       confirmedCount: _asInt(json['confirmed_count']),
       minimumPlayers: _asInt(
         json['minimum_players'],

@@ -82,7 +82,7 @@ void main() {
       label: 'main player',
     );
     final mainId = _currentUserId();
-    _logStage('verify Phoenix leaderboards and season navigation');
+    _logStage('verify global and city leaderboards and season navigation');
     await _verifyLeaderboards(tester);
     // The player may hold only one upcoming/active booking. Exercise the
     // cancellation first, then book the match used by the referee/admin phase.
@@ -406,15 +406,29 @@ Future<void> _completeOnboarding(
     tester,
     find.byKey(const ValueKey('fieldrush-skill-skip')),
   );
+  // Exercise the same manual path as players who keep location disabled.
+  for (final key in ['fieldrush-city-manual', 'fieldrush-city-phoenix']) {
+    final target = find.byKey(ValueKey(key));
+    await pumpUntilFound(tester, target);
+    await tapAfterScroll(tester, target);
+  }
+  await _continueOnboarding(tester);
   await pumpUntilFound(
     tester,
     find.byKey(const ValueKey('fieldrush-review-agreement')),
     reason: 'The account review must show its Terms and Privacy links.',
   );
   await _continueOnboarding(tester);
+  final home = find.byKey(const ValueKey('home-screen'));
+  final later = find.byKey(const ValueKey('fieldrush-notifications-later'));
+  // Simulator builds may omit push entirely. For push-enabled builds take
+  // the real opt-out action without triggering a system dialog.
+  if (await pumpUntilAny(tester, [home, later]) == later) {
+    await tapAfterScroll(tester, later);
+  }
   await pumpUntilFound(
     tester,
-    find.byKey(const ValueKey('home-screen')),
+    home,
     reason: 'Completing onboarding did not open Home.',
   );
 }
@@ -435,6 +449,7 @@ Future<void> _verifyCompletedAccount(StagingE2EConfig config) async {
   expect(data['phone_verified'], isTrue);
   expect(data['email_verified'], isFalse);
   expect(data['onboarding_completed'], isTrue);
+  expect(data['preferred_city_id'], 'phoenix');
   expect(data['skill_assessment'], 'not_sure');
   expect(data['rating_initialized'], isTrue);
   expect(data['skill_assessment_required'], isFalse);
@@ -526,13 +541,26 @@ Future<void> _verifyLeaderboards(WidgetTester tester) async {
     repository.loadPlayerRatings(season: season),
   );
   final cityId = ratings.primaryCityId ?? ratings.preferredCityId ?? 'phoenix';
-  var content = await _loadedRanks(tester, season, cityId: cityId);
-  expect(
-    content.cityId,
-    cityId,
-    reason: 'Ranks must start in the player’s city.',
-  );
+  var content = await _loadedRanks(tester, season, cityId: null);
+  expect(content.cityId, isNull, reason: 'Ranks must open on Global.');
   final city = content.cities.singleWhere((city) => city.id == cityId);
+  final global = await _boundedRemoteStep(
+    'read authoritative global outfield ranks',
+    repository.loadRatingPage(season: season, track: RatingTrack.outfield),
+  );
+  _assertRanksMatchServer(
+    content,
+    global,
+    ratings.forScope(RatingTrack.outfield, null),
+  );
+  expect(find.byKey(const ValueKey('ranks-city')), findsOneWidget);
+  await tapWhenVisible(tester, _rankCityOption(cityId));
+  content = await _loadedRanks(tester, season, cityId: cityId);
+  expect(
+    content.rewards,
+    isNull,
+    reason: 'City standings cannot pay separate prizes.',
+  );
   final expected = await _boundedRemoteStep(
     'read authoritative city outfield ranks',
     repository.loadRatingPage(
@@ -546,30 +574,6 @@ Future<void> _verifyLeaderboards(WidgetTester tester) async {
     expected,
     ratings.forScope(RatingTrack.outfield, cityId),
   );
-  expect(find.byKey(const ValueKey('ranks-city')), findsOneWidget);
-
-  // The city switcher is a live global/city menu; both scopes must display the
-  // server's standings rather than reuse whichever city happened to load first.
-  await tapWhenVisible(tester, find.byKey(const ValueKey('ranks-city')));
-  await tapWhenVisible(tester, _rankCityOption('global'));
-  content = await _loadedRanks(tester, season, cityId: null);
-  final global = await _boundedRemoteStep(
-    'read authoritative global outfield ranks',
-    repository.loadRatingPage(season: season, track: RatingTrack.outfield),
-  );
-  _assertRanksMatchServer(
-    content,
-    global,
-    ratings.forScope(RatingTrack.outfield, null),
-  );
-  expect(
-    content.rewards,
-    isNull,
-    reason: 'Global must not advertise city prizes.',
-  );
-  await tapWhenVisible(tester, find.byKey(const ValueKey('ranks-city')));
-  await tapWhenVisible(tester, _rankCityOption(cityId));
-  content = await _loadedRanks(tester, season, cityId: cityId);
   expect(
     content.cities.singleWhere((value) => value.id == cityId).label,
     city.label,
@@ -749,9 +753,8 @@ Future<void> _verifyLeaderboards(WidgetTester tester) async {
   await pumpUntilFound(tester, find.byKey(const ValueKey('home-screen')));
 }
 
-Finder _rankCityOption(String value) => find.byWidgetPredicate(
-  (widget) => widget is PopupMenuItem<String> && widget.value == value,
-);
+Finder _rankCityOption(String value) =>
+    find.byKey(ValueKey('rank-scope-$value'));
 
 Finder _rankPlayerRow(String profileId) {
   final keys = {

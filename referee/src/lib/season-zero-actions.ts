@@ -1,3 +1,4 @@
+import { MAX_SOLO_PLAYERS } from "./admin-solo-games.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const SEASON_ZERO_POLICY = "field-sr-season0-v2";
@@ -122,7 +123,7 @@ export function assertSeasonZeroAcknowledgement(data: unknown, gameId: string, f
 
 export function parseSeasonZeroRebalance(body: Record<string, unknown>) {
   if (typeof body.reason !== "string" || body.reason.trim().length < 10 || body.reason.length > 2000 ||
-      !Array.isArray(body.moves) || body.moves.length < 1 || body.moves.length > 14) {
+      !Array.isArray(body.moves) || body.moves.length < 1 || body.moves.length > MAX_SOLO_PLAYERS) {
     throw new Error("Choose the booked players to move and explain why in at least ten characters.");
   }
   const moves = body.moves.map(value => {

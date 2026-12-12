@@ -1,3 +1,4 @@
+import { MAX_SOLO_PLAYERS } from "@/lib/admin-solo-games";
 import { NextRequest, NextResponse } from "next/server";
 import { adminOnly, isRefereeContext, requireReferee } from "@/lib/referee-session";
 
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   const { requestId, assignments } = body as Record<string, unknown>;
   if (typeof requestId !== "string" || !UUID.test(requestId) || !Array.isArray(assignments) ||
-    assignments.length < 1 || assignments.length > 14 || assignments.some(value =>
+    assignments.length < 1 || assignments.length > MAX_SOLO_PLAYERS || assignments.some(value =>
       !value || typeof value !== "object" || Array.isArray(value) ||
       typeof value.profileId !== "string" || !UUID.test(value.profileId) || !["WHITE", "BLACK"].includes(value.team)) ||
     new Set(assignments.map(value => value.profileId)).size !== assignments.length) {

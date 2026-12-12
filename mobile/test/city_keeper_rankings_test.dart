@@ -309,7 +309,11 @@ void main() {
           cityRepository: _Cities(),
         ),
       );
-      expect(repo.requests, [(RatingTrack.outfield, 'phoenix')]);
+      expect(repo.requests, [(RatingTrack.outfield, null)]);
+      expect(find.text('#8'), findsOneWidget);
+      expect(find.text('#2 in Phoenix'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+      await tester.pumpAndSettle();
       expect(find.text('#2'), findsWidgets);
       await tester.tap(find.text('Keepers'));
       await tester.pumpAndSettle();
@@ -323,8 +327,6 @@ void main() {
       );
       expect(find.text('#?'), findsOneWidget);
       expect(find.text('1680'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('ranks-city')));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Global').last);
       await tester.pumpAndSettle();
       expect(repo.requests.last, (RatingTrack.goalkeeper, null));
@@ -780,10 +782,12 @@ void main() {
       );
       expect(find.text('Phoenix, AZ'), findsOneWidget);
       expect(find.text('New York'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('city-option-phoenix')));
+      await tester.tap(find.byKey(const ValueKey('city-option-bahrain')));
       await tester.pumpAndSettle();
-      expect(cities.saved, ['phoenix']);
-      expect(find.text('Choose your city'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('city-confirm')));
+      await tester.pumpAndSettle();
+      expect(cities.saved, ['bahrain']);
+      expect(find.text('Change city'), findsOneWidget);
       expect(find.textContaining('save failed'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -997,7 +1001,10 @@ class _Cities extends Fake implements FieldrushCityRepository {
   bool failSave = false;
   final saved = <String>[];
   @override
-  Future<List<FieldrushCity>> listCities() async => [FieldrushCity.phoenix];
+  Future<List<FieldrushCity>> listCities() async => [
+    FieldrushCity.phoenix,
+    FieldrushCity.bahrain,
+  ];
   @override
   Future<FieldrushCity> setPreferredCity(String id) async {
     saved.add(id);

@@ -695,7 +695,7 @@ class ReferralPrizeBanner extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                '${summary.season.displayLabel.toUpperCase()} REFERRALS',
+                '${summary.season.displayLabel.toUpperCase()} GLOBAL REFERRALS',
                 style: referralText(
                   10,
                   weight: FontWeight.w800,

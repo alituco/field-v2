@@ -1,3 +1,4 @@
+import { parseSoloCancellation, type SoloCancellation } from "./solo-cancellation.ts";
 import { parseCityId } from "./admin-cities.ts";
 
 export type AdminField = {
@@ -11,6 +12,7 @@ export type AdminField = {
   marketCityName: string;
   marketTimezone: string;
   marketActive: boolean;
+  marketCancellationPolicy?: SoloCancellation | null;
   latitude: number;
   longitude: number;
   isActive: boolean;
@@ -19,7 +21,7 @@ export type AdminField = {
   updatedAt: string;
 };
 
-export const FIELD_SELECT = "id,name,address,city,state,country_code,market_city_id,market:fieldrush_cities!market_city_id(id,display_name,timezone,active,featured_field_id),latitude,longitude,is_active,created_at,updated_at";
+export const FIELD_SELECT = "id,name,address,city,state,country_code,market_city_id,market:fieldrush_cities!market_city_id(id,display_name,timezone,active,featured_field_id,cancellation_policy),latitude,longitude,is_active,created_at,updated_at";
 
 const FIELD_KEYS = ["name", "address", "city", "state", "countryCode", "marketCityId", "latitude", "longitude", "isActive"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -99,6 +101,7 @@ export function serializeAdminField(row: Record<string, unknown>): AdminField {
     longitude: Number(row.longitude), isActive: row.is_active === true,
     isFeatured: row.is_active === true && market.active === true && market.featured_field_id === row.id,
     marketCityId: String(row.market_city_id ?? ""), marketCityName: String(market.display_name ?? ""),
+    marketCancellationPolicy: parseSoloCancellation(market.cancellation_policy ?? null),
     marketTimezone: String(market.timezone ?? ""), marketActive: market.active === true,
     createdAt: String(row.created_at), updatedAt: String(row.updated_at),
   };

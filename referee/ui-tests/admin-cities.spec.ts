@@ -75,3 +75,19 @@ test("failed city save retains entered details and does not pretend success", as
   await expect(page.getByRole("alert").filter({ hasText: "City timezone is invalid." })).toBeVisible();
   await expect(page.getByLabel("IANA timezone")).toHaveValue("Unknown/City");
 });
+
+test("city cancellation settings validate cutoffs and preserve percent precision", async ({ page }) => {
+  const writes = await mockAdmin(page);
+  await page.goto("/admin/cities");
+  await page.getByRole("button", { name: "Edit city" }).click();
+  await page.getByLabel("Player cancellation refunds", { exact: true }).selectOption("custom");
+  await page.getByLabel("Late cutoff (hours before kickoff)").fill("26");
+  const save = page.getByRole("button", { name: "Save city", exact: true });
+  await expect(save).toBeDisabled();
+  await page.getByLabel("Late cutoff (hours before kickoff)").fill("2.5");
+  await page.getByLabel("Between cutoffs", { exact: false }).fill("73.45");
+  await save.click();
+  await expect.poll(() => writes[0]?.body.cancellationPolicy).toEqual({
+    earlyHours: 24, lateHours: 2.5, earlyRefundBps: 10000, lateRefundBps: 7345, veryLateRefundBps: 0,
+  });
+});

@@ -778,6 +778,9 @@ jobs:
           set -euo pipefail
           for verifier in \
             supabase/scripts/verify_configurable_solo_minimum.sql \
+            supabase/scripts/verify_regional_cancellation_policies.sql \
+            supabase/scripts/verify_bahrain_game_regions.sql \
+            supabase/scripts/verify_signup_city.sql \
             supabase/scripts/verify_solo_start_window.sql \
             supabase/scripts/verify_solo_minimum_streaming.sql; do
             docker exec -i supabase_db_field_v2 \
@@ -804,7 +807,7 @@ jobs:
             psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 \
             <supabase/scripts/verify_fieldrush_clans.sql
 
-      - name: Verify season settings and published city rewards
+      - name: Verify season settings and published global rewards
         shell: bash
         run: |
           set -euo pipefail
@@ -814,6 +817,9 @@ jobs:
           docker exec -i supabase_db_field_v2 \
             psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 \
             <supabase/scripts/verify_fieldrush_season_management.sql
+          docker exec -i supabase_db_field_v2 \
+            psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 \
+              -c BEGIN -f /dev/stdin -c ROLLBACK <supabase/scripts/verify_global_competition.sql
           node supabase/scripts/verify_fieldrush_season_concurrency.mjs
 
       - name: Verify reliability schema contracts

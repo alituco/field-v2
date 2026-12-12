@@ -5,6 +5,7 @@ import 'fieldrush_check_in_notice.dart';
 import '../clans/clan_widgets.dart';
 import '../core/user_facing_error.dart';
 import '../home/field_bottom_nav.dart';
+import '../legal/fieldrush_policy_links.dart';
 import '../reliability/reliability_deadline_notice.dart';
 import 'open_queue.dart';
 import 'fieldrush_game_loading.dart';
@@ -62,7 +63,11 @@ class OpenQueueReviewScreen extends StatelessWidget {
         role.label,
         highlighted: true,
       ),
-      const _ReviewRow(Icons.layers_rounded, 'FORMAT', '6-a-side · Open Queue'),
+      _ReviewRow(
+        Icons.layers_rounded,
+        'FORMAT',
+        '${game.capacity ~/ 2}-a-side · Open Queue',
+      ),
       _ReviewRow(
         Icons.groups_rounded,
         'PLAYERS',
@@ -173,7 +178,9 @@ class OpenQueueReviewScreen extends StatelessWidget {
                   const SizedBox(width: 11),
                   Expanded(
                     child: Text(
-                      'White/Black teams and kits are finalized ${game.teamAssignmentLeadLabel} once the match is full.',
+                      game.hasConfigurableMinimum
+                          ? 'The referee can assign teams once ${game.requiredMinimumPlayers} players confirm and the team draw opens.'
+                          : 'White/Black teams and kits are finalized ${game.teamAssignmentLeadLabel} once the match is full.',
                       style: const TextStyle(
                         color: fieldGray600,
                         fontSize: 13,
@@ -247,7 +254,10 @@ class _OpenQueuePaymentScreenState extends State<_OpenQueuePaymentScreen> {
             _costPreview = latestPreview;
             _costRefreshKey += 1;
             _error =
-                'Your booking terms changed. Review the updated total and deposit, then confirm again.';
+                displayedPreview?.cancellationPolicy !=
+                    latestPreview.cancellationPolicy
+                ? 'Your booking terms changed. Review the refund policy and total, then confirm again.'
+                : 'Your booking terms changed. Review the updated total and deposit, then confirm again.';
           });
           return;
         }
@@ -737,6 +747,13 @@ class _BookingCostPanelState extends State<_BookingCostPanel> {
                     ),
                   ],
                 ),
+                if (preview.matchFeeFils > 0 &&
+                    preview.cancellationPolicy != null) ...[
+                  const SizedBox(height: 12),
+                  FieldrushRefundPolicyNotice(
+                    policy: preview.cancellationPolicy,
+                  ),
+                ],
                 if (widget.onContinue != null) ...[
                   const SizedBox(height: 15),
                   FilledButton.icon(

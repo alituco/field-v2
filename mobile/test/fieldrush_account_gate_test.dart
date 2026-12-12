@@ -8,6 +8,7 @@ import 'package:field/src/auth/player_identity.dart';
 import 'package:field/src/moderation/account_restriction_screen.dart';
 import 'package:field/src/moderation/moderation.dart';
 import 'package:field/src/moderation/moderation_repository.dart';
+import 'package:field/src/notifications/fieldrush_push.dart';
 import 'package:field/src/ui/field_loading.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,7 @@ void main() {
   Future<void> showGate(
     WidgetTester tester, {
     bool settle = true,
+    FieldrushPush? push,
     GlobalKey<NavigatorState>? navigatorKey,
   }) async {
     await tester.binding.setSurfaceSize(const Size(430, 1100));
@@ -41,6 +43,7 @@ void main() {
         home: FieldrushAccountGate(
           authRepository: auth,
           accountRepository: accounts,
+          push: push,
           moderationRepository: moderation,
           authenticatedAppBuilder: (context, status) =>
               const Scaffold(body: Text('AUTHENTICATED APP')),
@@ -189,6 +192,43 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final accept in [true, false]) {
+    testWidgets(
+      'signup asks for notifications after review then opens Home on $accept',
+      (tester) async {
+        accounts.account = FieldrushAccount(
+          draft: _account().draft.copyWith(signupCityId: 'bahrain'),
+          phoneVerified: true,
+        );
+        final push = _SignupPush();
+        await showGate(tester, push: push);
+        expect(find.text('Look\nright?'), findsOneWidget);
+        accounts.account = _account();
+        await tester.ensureVisible(find.byKey(const Key('fieldrush-continue')));
+        await tester.tap(find.byKey(const Key('fieldrush-continue')));
+        await tester.pumpAndSettle();
+        expect(find.text('AUTHENTICATED APP'), findsNothing);
+        expect(push.choices, isEmpty);
+        final answer = find.byKey(
+          Key(
+            accept
+                ? 'fieldrush-notifications-allow'
+                : 'fieldrush-notifications-later',
+          ),
+        );
+        await tester.ensureVisible(answer);
+        await tester.tap(answer);
+        await tester.pumpAndSettle();
+        expect(push.choices, [accept]);
+        expect(find.text('AUTHENTICATED APP'), findsOneWidget);
+        auth.signIn();
+        await tester.pumpAndSettle();
+        expect(find.text('AUTHENTICATED APP'), findsOneWidget);
+        expect(push.choices, [accept]);
+      },
+    );
+  }
 
   testWidgets(
     'returning phone login waits for moderation without signup review',
@@ -1030,6 +1070,17 @@ class _Accounts extends Fake implements FieldrushAccountRepository {
   @override
   Future<UsernameAvailability> checkUsername(String username) async =>
       const UsernameAvailability(available: true);
+}
+
+class _SignupPush extends Fake implements FieldrushPush {
+  final choices = <bool>[];
+  @override
+  bool canOfferSignup(String owner) => owner == 'player-a';
+  @override
+  Future<void> answerSignupOffer(String owner, {required bool allow}) async {
+    expect(owner, 'player-a');
+    choices.add(allow);
+  }
 }
 
 class _Moderation extends Fake implements ModerationRepository {

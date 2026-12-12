@@ -8,6 +8,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/user_facing_error.dart';
 import '../legal/fieldrush_policy_links.dart';
+import '../markets/fieldrush_city.dart';
+import '../markets/fieldrush_city_repository.dart';
 import '../ui/field_loading.dart';
 import '../ui/fieldrush_modal.dart';
 import 'auth_repository.dart';
@@ -17,6 +19,7 @@ import 'fieldrush_auth_theme.dart';
 import 'fieldrush_auth_platform.dart';
 import 'fieldrush_phone_field.dart';
 import 'fieldrush_recovery_screen.dart';
+import 'fieldrush_signup_steps.dart';
 import 'fieldrush_skill_assessment_step.dart';
 import 'fieldrush_welcome_painter.dart';
 
@@ -29,6 +32,7 @@ enum _Step {
   birthday,
   email,
   skillAssessment,
+  city,
   review,
 }
 
@@ -40,11 +44,15 @@ class FieldrushAuthScreen extends StatefulWidget {
     required this.onOnboardingCompleted,
     this.account,
     this.onPhoneAccountSwitching,
+    this.cityRepository,
+    this.onSignupCreated,
   });
 
   final AuthRepository authRepository;
   final FieldrushAccountRepository accountRepository;
   final VoidCallback onOnboardingCompleted;
+  final VoidCallback? onSignupCreated;
+  final FieldrushCityRepository? cityRepository;
   final FieldrushAccount? account;
   final ValueChanged<bool>? onPhoneAccountSwitching;
 
@@ -78,6 +86,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
   bool _switchConfirmationOpen = false;
   AccountDraft? _beforeEdit;
   SkillAssessment? _skillAssessment;
+  String? _cityId;
   Timer? _cooldownTimer;
   DateTime? _resendAt;
   int _secondsLeft = 0;
@@ -131,6 +140,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     _username.text = draft.username;
     _email.text = draft.email;
     _skillAssessment = draft.skillAssessment;
+    _cityId = draft.signupCityId;
     _month.text = draft.dateOfBirth?.month.toString().padLeft(2, '0') ?? '';
     _day.text = draft.dateOfBirth?.day.toString().padLeft(2, '0') ?? '';
     _year.text = draft.dateOfBirth?.year.toString() ?? '';
@@ -168,6 +178,8 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     } else if (account.skillAssessmentRequired &&
         account.draft.skillAssessment == null) {
       _step = _Step.skillAssessment;
+    } else if (_cityId == null) {
+      _step = _Step.city;
     } else {
       _step = _Step.review;
     }
@@ -194,14 +206,18 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     dateOfBirth: _birthday,
     email: _email.text.trim(),
     skillAssessment: _skillAssessment,
+    signupCityId: _cityId,
   );
 
   bool get _needsSkillAssessment => _account?.skillAssessmentRequired == true;
 
-  int get _setupStepCount => _needsSkillAssessment ? 8 : 7;
+  int get _setupStepCount => _needsSkillAssessment ? 9 : 8;
 
-  int get _setupStepNumber =>
-      _step == _Step.review ? _setupStepCount : _step.index;
+  int get _setupStepNumber => _step == _Step.review
+      ? _setupStepCount
+      : _step == _Step.city
+      ? _setupStepCount - 1
+      : _step.index;
 
   void _go(_Step step) {
     FocusScope.of(context).unfocus();
@@ -231,8 +247,8 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
       _Step.birthday => _Step.username,
       _Step.email => _Step.birthday,
       _Step.skillAssessment => _Step.email,
-      _Step.review =>
-        _needsSkillAssessment ? _Step.skillAssessment : _Step.email,
+      _Step.review => _Step.city,
+      _Step.city => _needsSkillAssessment ? _Step.skillAssessment : _Step.email,
     });
   }
 
@@ -572,8 +588,8 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
               _Step.username => _Step.birthday,
               _Step.birthday => _Step.email,
               _Step.email =>
-                _needsSkillAssessment ? _Step.skillAssessment : _Step.review,
-              _Step.skillAssessment => _Step.review,
+                _needsSkillAssessment ? _Step.skillAssessment : _Step.city,
+              _Step.skillAssessment => _Step.city,
               _ => _Step.review,
             };
       _editingReview = false;
@@ -582,7 +598,22 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     });
   }
 
+  Future<void> _saveCity(FieldrushCity city) => _run(() async {
+    await widget.accountRepository.saveDraft(
+      _draft.copyWith(signupCityId: city.id),
+    );
+    if (!mounted) return;
+    _cityId = city.id;
+    _editingReview = false;
+    _beforeEdit = null;
+    _go(_Step.review);
+  });
+
   Future<void> _complete() async {
+    if (_cityId == null) {
+      _go(_Step.city);
+      return;
+    }
     if (_needsSkillAssessment && _skillAssessment == null) {
       _go(_Step.skillAssessment);
       return;
@@ -594,7 +625,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
         throw StateError('Your account is not complete yet. Please try again.');
       }
       setState(() => _applyAccount(account));
-      widget.onOnboardingCompleted();
+      (widget.onSignupCreated ?? widget.onOnboardingCompleted)();
     });
   }
 
@@ -620,6 +651,15 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
                 )
               : _step == _Step.welcome
               ? _welcome(context)
+              : _step == _Step.city
+              ? FieldrushSignupCityStep(
+                  progress: _progress(),
+                  initialCityId: _cityId,
+                  repository: widget.cityRepository,
+                  onContinue: _saveCity,
+                  busy: _busy,
+                  error: _error,
+                )
               : _step == _Step.skillAssessment
               ? FieldrushSkillAssessmentStep(
                   selected: _skillAssessment,
@@ -740,7 +780,19 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     child: LayoutBuilder(
       builder: (context, constraints) => Stack(
         children: [
-          if (_step.index > 0 && _step.index < _Step.review.index)
+          if (_step == _Step.review)
+            const Positioned(
+              top: 55,
+              right: -18,
+              child: ExcludeSemantics(
+                child: Icon(
+                  Icons.check_rounded,
+                  size: 255,
+                  color: FieldrushAuthTheme.watermark,
+                ),
+              ),
+            )
+          else if (_step.index > 0)
             Positioned(
               top: 85,
               right: -18,
@@ -768,7 +820,9 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: constraints.maxHeight),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+                    padding: _step == _Step.review
+                        ? const EdgeInsets.fromLTRB(20, 8, 20, 12)
+                        : const EdgeInsets.fromLTRB(20, 16, 20, 22),
                     child: AutofillGroup(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -778,7 +832,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               _progress(),
-                              const SizedBox(height: 42),
+                              SizedBox(height: _step == _Step.review ? 30 : 42),
                               Text(
                                 _title,
                                 style: const TextStyle(
@@ -799,12 +853,12 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              const SizedBox(height: 28),
+                              SizedBox(height: _step == _Step.review ? 14 : 28),
                               ..._fields(context),
                               if (_error != null)
                                 _message(_error!, error: true),
                               if (_notice != null) _message(_notice!),
-                              const SizedBox(height: 28),
+                              SizedBox(height: _step == _Step.review ? 14 : 28),
                             ],
                           ),
                           Column(
@@ -832,6 +886,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
     _Step.birthday => 'When’s your\nbirthday?',
     _Step.email => 'And your\nemail?',
     _Step.skillAssessment => 'What’s your\nlevel?',
+    _Step.city => 'Pick your city',
     _Step.review => 'Look\nright?',
     _Step.welcome => 'Fieldrush',
   };
@@ -848,6 +903,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
       'Only you can see this. Fieldrush is for players 18 and older.',
     _Step.email => 'For receipts and game reminders. You can verify it later.',
     _Step.skillAssessment => 'So your first games are fair.',
+    _Step.city => '',
     _Step.review => 'Tap Edit to change anything.',
     _Step.welcome => '',
   };
@@ -1081,7 +1137,8 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
         ),
       ),
     ],
-    _Step.skillAssessment => [], // Dedicated reference layout above.
+    _Step.skillAssessment ||
+    _Step.city => [], // Dedicated reference layout above.
     _Step.review => [
       const Divider(color: FieldrushAuthTheme.ink, thickness: 2.5),
       _reviewRow(
@@ -1115,6 +1172,11 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
           _skillAssessment?.label ?? 'Not set',
           _Step.skillAssessment,
         ),
+      _reviewRow('CITY', switch (_cityId) {
+        'phoenix' => 'Phoenix, Arizona',
+        'bahrain' => 'Bahrain',
+        _ => _cityId ?? 'Not set',
+      }, _Step.city),
     ],
     _Step.welcome => [],
   };
@@ -1339,7 +1401,7 @@ class _FieldrushAuthScreenState extends State<FieldrushAuthScreen> {
   }) => Column(
     children: [
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
           children: [
             Expanded(

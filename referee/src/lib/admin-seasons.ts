@@ -10,7 +10,7 @@ export type AdminSeason = {
   lifecycle: SeasonLifecycle; visible: boolean; canChangeEnd: boolean;
   canHide: boolean; transitionState: "READY" | "BLOCKED_LIVE"; blockedReason: string | null;
   gamesPlayed: number; rankedPlayers: number; placementPlayers: number;
-  unfinishedGames: number; liveGames: number; publishedPrizeCents: number;
+  unfinishedGames: number; liveGames: number; publishedPrizeCents: number; referralPrizeCents?: number;
   readiness: SeasonReadiness[];
 };
 export type AdminSeasonReward = {
@@ -164,6 +164,7 @@ export function serializeAdminSeason(row: Record<string, unknown>): AdminSeason 
     transitionState: row.transition_state === "BLOCKED_LIVE" ? "BLOCKED_LIVE" : "READY", blockedReason: row.blocked_reason ? String(row.blocked_reason) : null,
     gamesPlayed: Number(stats.games ?? 0), rankedPlayers: Number(stats.ranked_players ?? 0), placementPlayers: Number(stats.in_placement ?? 0),
     unfinishedGames: Number(stats.unfinished_games ?? 0), liveGames: Number(stats.live_games ?? 0), publishedPrizeCents: Number(stats.published_prize_cents ?? 0),
+    referralPrizeCents: Number(stats.referral_prize_cents ?? 0),
     readiness: Array.isArray(row.readiness) ? row.readiness.map((message) => ({ code: String(message), message: String(message), blocking: false })) : [] };
 }
 
@@ -190,7 +191,7 @@ export function serializeAdminSeasonReward(row: Record<string, unknown>): AdminS
 }
 
 export function serializeSeasonAudit(row: Record<string, unknown>): SeasonAuditItem {
-  return { id: String(row.id), seasonId: String(row.season_id), cityId: row.city_id ? String(row.city_id) : null,
+  return { id: String(row.id), seasonId: String(row.season_id), cityId: row.city_id ? String(row.city_id) : row.rating_track ? "global" : null,
     ratingTrack: row.rating_track ? parseRatingTrack(row.rating_track) : null, action: String(row.action), actorAdminId: row.actor_admin_id ? String(row.actor_admin_id) : null,
     reason: row.reason ? String(row.reason) : null, createdAt: String(row.created_at),
     beforeState: row.before_state && typeof row.before_state === "object" ? row.before_state as Record<string, unknown> : null,

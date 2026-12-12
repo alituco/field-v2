@@ -38,6 +38,7 @@ export async function POST(request: NextRequest) {
         defenders_per_side_to_use: input.defendersPerSide,
         attackers_per_side_to_use: input.attackersPerSide,
         minimum_players_to_use: input.minimumPlayers,
+        ...(input.cancellationOverride ? { cancellation_override_to_use: input.cancellationOverride } : {}),
       },
     );
     if (error) {

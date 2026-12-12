@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -108,6 +109,7 @@ class _FieldrushGameDetailScreenState extends State<FieldrushGameDetailScreen> {
   String? _error;
   late bool _loading = widget.initialDetail == null;
   bool _acting = false;
+  bool _outsideRegion = false;
   bool _refreshing = false;
   int _loadGeneration = 0;
   bool _safetyRefreshPending = false;
@@ -201,6 +203,7 @@ class _FieldrushGameDetailScreenState extends State<FieldrushGameDetailScreen> {
           .timeout(fieldReadTimeout);
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
+        _outsideRegion = false;
         _detail = detail;
         _safetyRefreshPending = false;
         _loading = false;
@@ -236,6 +239,13 @@ class _FieldrushGameDetailScreenState extends State<FieldrushGameDetailScreen> {
       }
     } catch (error) {
       if (mounted && generation == _loadGeneration) {
+        if (error is PostgrestException && error.code == 'FR001') {
+          setState(() {
+            _outsideRegion = true;
+            _detail = null;
+          });
+          return;
+        }
         setState(
           () => _error = userFacingError(
             error,
@@ -494,6 +504,46 @@ class _FieldrushGameDetailScreenState extends State<FieldrushGameDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_outsideRegion) {
+      return Theme(
+        data: FieldrushAuthTheme.theme(context),
+        child: Scaffold(
+          backgroundColor: _cream,
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 40,
+                      color: FieldrushAuthTheme.forest,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'This game is outside your selected region.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      child: const Text('Back to games'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (_safetyRefreshPending) {
       return PlayerContentRefreshScreen(
         error: _error,
@@ -1738,25 +1788,7 @@ class _TeamPitch extends StatelessWidget {
   final List<OpenQueuePlayer> players;
   final ValueChanged<String> onPlayer;
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(14),
-    child: SizedBox(
-      height: 248,
-      child: LayoutBuilder(
-        builder: (_, box) => Stack(
-          children: [
-            const Positioned.fill(child: CustomPaint(painter: _PitchPainter())),
-            for (final team in [openQueueWhiteTeamId, openQueueBlackTeamId])
-              ..._tokens(team, box.maxWidth),
-          ],
-        ),
-      ),
-    ),
-  );
-
-  List<Widget> _tokens(String team, double width) {
-    final result = <Widget>[];
-    final black = team == openQueueBlackTeamId;
+  Widget build(BuildContext context) {
     final roles = [
       OpenQueueRole.goalkeeper,
       OpenQueueRole.defender,
@@ -1764,31 +1796,54 @@ class _TeamPitch extends StatelessWidget {
         OpenQueueRole.midfielder,
       OpenQueueRole.attacker,
     ];
-    for (var r = 0; r < roles.length; r++) {
-      final members = players
-          .where((p) => p.team == team && p.role == roles[r])
-          .toList();
-      final fraction = .07 + r * .35 / math.max(1, roles.length - 1);
-      final x = (black ? 1 - fraction : fraction) * width;
-      for (var i = 0; i < members.length; i++) {
-        final player = members[i];
-        final y = (i + 1) / (members.length + 1) * 216;
-        result.add(
-          Positioned(
-            left: (x - 23).clamp(0, width - 46),
-            top: y - 9,
-            width: 46,
-            child: Semantics(
-              label: player.displayName,
-              button: true,
-              child: InkWell(
-                onTap: () => onPlayer(player.id),
+    // Grow the pitch to fit the busiest position on either side. In an
+    // 11-a-side game all ten outfield players can share a single role.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: CustomPaint(
+        painter: const _PitchPainter(),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 248),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final role in roles)
+                    _position(openQueueWhiteTeamId, role),
+                  for (final role in roles.reversed)
+                    _position(openQueueBlackTeamId, role),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _position(String team, OpenQueueRole role) => Expanded(
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        for (final player in players.where(
+          (p) => p.team == team && p.role == role,
+        ))
+          Semantics(
+            label: player.displayName,
+            button: true,
+            child: InkWell(
+              onTap: () => onPlayer(player.id),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     _PlayerBadge(
                       name: player.displayName,
                       isMe: player.isMe,
-                      black: black,
+                      black: team == openQueueBlackTeamId,
                       size: 28,
                     ),
                     const SizedBox(height: 3),
@@ -1803,11 +1858,9 @@ class _TeamPitch extends StatelessWidget {
               ),
             ),
           ),
-        );
-      }
-    }
-    return result;
-  }
+      ],
+    ),
+  );
 }
 
 class _PitchPainter extends CustomPainter {
