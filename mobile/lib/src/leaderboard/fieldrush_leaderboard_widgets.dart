@@ -83,8 +83,6 @@ class FieldrushLeaderboardContent extends StatelessWidget {
     this.seasons,
     this.rewards,
     this.rewardsError,
-    this.globalPool,
-    this.nextSeason,
     this.ratings,
   });
 
@@ -92,8 +90,6 @@ class FieldrushLeaderboardContent extends StatelessWidget {
   final List<LeaderboardSeason>? seasons;
   final FieldrushSeasonRewards? rewards;
   final String? rewardsError;
-  final FieldrushSeasonRewards? globalPool;
-  final LeaderboardSeason? nextSeason;
   final ValueChanged<LeaderboardSeason> onSeason;
   final List<PlayerRatingLeaderboardEntry> players, neighbors;
   final PlayerRatingLeaderboardEntry? currentRating;
@@ -119,10 +115,84 @@ class FieldrushLeaderboardContent extends StatelessWidget {
   final VoidCallback? onTogglePlacements, onMorePlacements, onFindGame;
   final Future<void> Function()? onRetryPlacements;
 
-  String get _cityName => cityId == null
-      ? 'Global'
-      : cities.where((c) => c.id == cityId).firstOrNull?.displayName ??
-            _marketLabel(cityId!);
+  FieldrushCity? get _city => cities.where((c) => c.id == cityId).firstOrNull;
+
+  String get _cityName =>
+      cityId == null ? 'Global' : _city?.displayName ?? _marketLabel(cityId!);
+
+  Widget _cityPicker() => PopupMenuButton<String>(
+    key: const ValueKey('ranks-city'),
+    tooltip: 'Choose city',
+    enabled: onCity != null && !loading,
+    onSelected: (value) {
+      final next = value == 'global' ? null : value;
+      if (next != cityId) onCity?.call(next);
+    },
+    offset: const Offset(0, 44),
+    color: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: _border),
+      borderRadius: BorderRadius.circular(18),
+    ),
+    itemBuilder: (_) => [
+      for (final city in <FieldrushCity?>[...cities, null])
+        PopupMenuItem<String>(
+          key: ValueKey('rank-scope-${city?.id ?? 'global'}'),
+          value: city?.id ?? 'global',
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(city?.label ?? 'Global', style: _jakarta(13)),
+                    if (city != null) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        'City leaderboard',
+                        style: _jakarta(
+                          10.5,
+                          color: _muted,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              if (city?.id == cityId)
+                const Icon(Icons.check, color: _green, size: 16),
+            ],
+          ),
+        ),
+    ],
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _border),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              _city?.label ?? _cityName,
+              style: _jakarta(12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.arrow_drop_down, size: 15, color: _muted),
+        ],
+      ),
+    ),
+  );
 
   bool get _home =>
       currentRating != null &&
@@ -155,16 +225,6 @@ class FieldrushLeaderboardContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pool = globalPool ?? rewards;
-    final localRank = ratings?.forTrack(track).rank ?? 0;
-    final globalRank = ratings?.globalRanks[track] ?? 0;
-    final otherRank = cityId == null
-        ? (localRank > 0 && ratings?.primaryCityName != null
-              ? '#$localRank in ${ratings!.primaryCityName}'
-              : null)
-        : globalRank > 0
-        ? '#$globalRank worldwide'
-        : null;
     final top = players.take(3).toList();
     final podium = top.length == 3 ? [top[2], top[0], top[1]] : top;
     final rows = _rows;
@@ -207,41 +267,7 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-                child: Wrap(
-                  key: const ValueKey('ranks-city'),
-                  spacing: 7,
-                  runSpacing: 7,
-                  children: [
-                    for (final option in <FieldrushCity?>[null, ...cities])
-                      ChoiceChip(
-                        key: ValueKey('rank-scope-${option?.id ?? 'global'}'),
-                        label: Text(
-                          option?.displayName ?? 'Global',
-                          style: _jakarta(
-                            12,
-                            color: option?.id == cityId ? Colors.white : _ink,
-                          ),
-                        ),
-                        selected: option?.id == cityId,
-                        selectedColor: _green,
-                        backgroundColor: Colors.white,
-                        side: BorderSide(
-                          color: option?.id == cityId ? _green : _border,
-                        ),
-                        showCheckmark: false,
-                        shape: const StadiumBorder(),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: onCity == null
-                            ? null
-                            : (_) {
-                                if (option?.id != cityId) onCity!(option?.id);
-                              },
-                      ),
+                    _cityPicker(),
                   ],
                 ),
               ),
@@ -344,7 +370,6 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                   _StandingCard(
                     rating: currentRating!,
                     cityName: _cityName,
-                    otherRank: otherRank,
                     keeper: track == RatingTrack.goalkeeper,
                     prediction: ratings?.predictionFor(track),
                     onTap: () => onPlayer(currentRating!.profileId),
@@ -370,32 +395,6 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                         11.5,
                         color: FieldrushAuthTheme.danger,
                         weight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                if (pool != null && pool.poolCents > 0)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        key: const ValueKey('global-prizes'),
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => _GlobalPrizePage(
-                              season: season,
-                              nextSeason: nextSeason,
-                              pool: pool,
-                            ),
-                          ),
-                        ),
-                        child: Text(
-                          cityId == null
-                              ? '${_prizeMoney(pool.poolCents)} global pool ›'
-                              : 'Prizes are global ›',
-                          style: _jakarta(13, color: _green),
-                        ),
                       ),
                     ),
                   ),
@@ -520,7 +519,6 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                           for (var i = 0; i < rows.length; i++)
                             _PlayerRow(
                               player: rows[i],
-                              global: cityId == null,
                               you: rows[i].profileId == currentProfileId,
                               border: i < rows.length - 1 || _placement,
                               onTap: () => onPlayer(rows[i].profileId),
@@ -673,7 +671,7 @@ class _PrizePlaces extends StatelessWidget {
           runSpacing: 6,
           children: [
             Text(
-              'GLOBAL PRIZE PLACES',
+              'PRIZE PLACES',
               style: _jakarta(11, color: _muted, tracking: 1.54),
             ),
             Text(
@@ -818,7 +816,7 @@ class _PrizeRow extends StatelessWidget {
                       ? 'Open'
                       : you
                       ? 'You'
-                      : _nameWithCity(entry),
+                      : entry.displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: _jakarta(
@@ -1332,6 +1330,11 @@ class _HeaderLayout extends StatelessWidget {
         children: [
           Expanded(child: children.first),
           children[1],
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .55),
+            child: children[2],
+          ),
         ],
       );
     },
@@ -1545,14 +1548,12 @@ class _StandingCard extends StatelessWidget {
     required this.rating,
     required this.onTap,
     required this.cityName,
-    this.otherRank,
     this.keeper = false,
     this.prediction,
   });
   final PlayerRatingLeaderboardEntry rating;
   final VoidCallback onTap;
   final String cityName;
-  final String? otherRank;
   final bool keeper;
   final FieldrushPlacementPrediction? prediction;
   @override
@@ -1665,24 +1666,6 @@ class _StandingCard extends StatelessWidget {
                           ),
                         ],
                       ),
-                      if (otherRank != null && !placement)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.ink.withValues(alpha: .12),
-                              borderRadius: BorderRadius.circular(50),
-                            ),
-                            child: Text(
-                              otherRank!,
-                              style: _jakarta(11, color: palette.ink),
-                            ),
-                          ),
-                        ),
                       const SizedBox(height: 18),
                       Row(
                         children: [
@@ -1809,11 +1792,6 @@ class _PodiumPlayer extends StatelessWidget {
   }
 }
 
-String _nameWithCity(PlayerRatingLeaderboardEntry player) =>
-    player.region.isEmpty || player.region == 'global'
-    ? player.displayName
-    : '${player.displayName} · ${_marketLabel(player.region)}';
-
 class _PlayerRow extends StatelessWidget {
   const _PlayerRow({
     required this.player,
@@ -1821,12 +1799,11 @@ class _PlayerRow extends StatelessWidget {
     required this.border,
     required this.onTap,
     this.sparse = false,
-    this.global = false,
     this.keeper = false,
   });
   final PlayerRatingLeaderboardEntry player;
   final bool you, border;
-  final bool sparse, keeper, global;
+  final bool sparse, keeper;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) => Material(
@@ -1866,11 +1843,7 @@ class _PlayerRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    you
-                        ? 'You'
-                        : global
-                        ? _nameWithCity(player)
-                        : player.displayName,
+                    you ? 'You' : player.displayName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: _jakarta(
@@ -2228,169 +2201,3 @@ String _marketLabel(String region) => region.trim().isEmpty
           .split(RegExp(r'[_\s-]+'))
           .map((s) => '${s[0].toUpperCase()}${s.substring(1)}')
           .join(' ');
-
-String _prizeMoney(int cents) =>
-    '\$${(cents / 100).toStringAsFixed(cents % 100 == 0 ? 0 : 2)}';
-
-/// Only the server's published prize bands belong on this screen.
-class _GlobalPrizePage extends StatelessWidget {
-  const _GlobalPrizePage({
-    required this.season,
-    required this.pool,
-    this.nextSeason,
-  });
-  final LeaderboardSeason season;
-  final LeaderboardSeason? nextSeason;
-  final FieldrushSeasonRewards pool;
-
-  String _date(String iso) {
-    final date = DateTime.parse(iso);
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
-  }
-
-  Widget _line(String label, String description, {String? amount}) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 16),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: _outfit(17)),
-              const SizedBox(height: 5),
-              Text(
-                description,
-                style: _jakarta(12, color: _muted, weight: FontWeight.w600),
-              ),
-            ],
-          ),
-        ),
-        if (amount != null) ...[
-          const SizedBox(width: 8),
-          Text(amount, style: _outfit(19, color: _green)),
-        ],
-      ],
-    ),
-  );
-
-  Widget _prize(String role, List<int> prizes) => _line(
-    role,
-    '1st ${_prizeMoney(prizes[0])} · 2nd ${_prizeMoney(prizes[1])} · 3rd ${_prizeMoney(prizes[2])}',
-    amount: _prizeMoney(prizes.reduce((a, b) => a + b)),
-  );
-
-  Widget _group(List<Widget> rows) => Container(
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: _border),
-    ),
-    child: Column(
-      children: [
-        for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0)
-            const Divider(height: 1, color: _border, indent: 16, endIndent: 16),
-          rows[i],
-        ],
-      ],
-    ),
-  );
-  @override
-  Widget build(BuildContext context) => Theme(
-    data: FieldrushAuthTheme.theme(context),
-    child: Scaffold(
-      backgroundColor: FieldrushAuthTheme.cream,
-      appBar: AppBar(
-        backgroundColor: FieldrushAuthTheme.cream,
-        foregroundColor: _ink,
-        title: Text('${season.fullLabel} prizes', style: _outfit(22)),
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                color: _green,
-                borderRadius: BorderRadius.circular(23),
-              ),
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${season.fullLabel.toUpperCase()} · EVERY CITY',
-                    style: _jakarta(11, color: Colors.white, tracking: 1.2),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    _prizeMoney(pool.poolCents),
-                    style: _outfit(48, color: Colors.white),
-                  ),
-                  Text(
-                    'Global prize pool',
-                    style: _outfit(21, color: const Color(0xFFE5F0A0)),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Phoenix and Bahrain compete for the same prizes. Play at least ${pool.minimumRatedGames} rated games in a role to qualify for that ladder.',
-                    style: _jakarta(
-                      13,
-                      color: Colors.white,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text('PRIZES', style: _jakarta(11, color: _muted, tracking: 1.4)),
-            const SizedBox(height: 10),
-            _group([
-              if (pool.outfieldPrizes.isNotEmpty)
-                _prize('Outfield', pool.outfieldPrizes),
-              if (pool.keeperPrizes.isNotEmpty)
-                _prize('Goalkeepers', pool.keeperPrizes),
-              if (pool.referralPrizes > 0)
-                _line(
-                  'Referrals',
-                  'Top 5 eligible referrers worldwide, ${_prizeMoney(pool.referralPrizes ~/ 5)} each',
-                  amount: _prizeMoney(pool.referralPrizes),
-                ),
-            ]),
-            const SizedBox(height: 22),
-            Text('SEASONS', style: _jakarta(11, color: _muted, tracking: 1.4)),
-            const SizedBox(height: 10),
-            _group([
-              for (final item in [season, ?nextSeason])
-                _line(
-                  item.fullLabel,
-                  '${_date(item.startsOn)} – ${_date(item.endsOn)}',
-                ),
-            ]),
-            const SizedBox(height: 16),
-            Text(
-              'Seasons change at midnight in Phoenix, which is 10:00 AM in Bahrain. Changing your city keeps your skill rating and global rank.',
-              style: _jakarta(12, color: _muted, weight: FontWeight.w600),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
