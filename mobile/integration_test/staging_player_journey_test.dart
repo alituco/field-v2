@@ -540,7 +540,7 @@ Future<void> _verifyLeaderboards(WidgetTester tester) async {
     'read authoritative independent player ratings',
     repository.loadPlayerRatings(season: season),
   );
-  final cityId = ratings.primaryCityId ?? ratings.preferredCityId ?? 'phoenix';
+  final cityId = ratings.preferredCityId ?? ratings.primaryCityId ?? 'phoenix';
   var content = await _loadedRanks(tester, season, cityId: null);
   expect(content.cityId, isNull, reason: 'Ranks must open on Global.');
   final city = content.cities.singleWhere((city) => city.id == cityId);
@@ -553,8 +553,24 @@ Future<void> _verifyLeaderboards(WidgetTester tester) async {
     global,
     ratings.forScope(RatingTrack.outfield, null),
   );
-  expect(find.byKey(const ValueKey('ranks-city')), findsOneWidget);
+  final cityMenu = find.byKey(const ValueKey('ranks-city'));
+  expect(
+    find.descendant(of: cityMenu, matching: find.text('Global')),
+    findsOneWidget,
+  );
+  expect(_rankCityOption(cityId), findsNothing);
+  await tapWhenVisible(tester, cityMenu);
+  await pumpUntilFound(tester, _rankCityOption(cityId));
+  expect(_rankCityOption('global'), findsOneWidget);
+  for (final other in content.cities.where((entry) => entry.id != cityId)) {
+    expect(
+      tester.getTopLeft(_rankCityOption(cityId)).dy,
+      lessThan(tester.getTopLeft(_rankCityOption(other.id)).dy),
+      reason: 'The player’s region should appear before other cities.',
+    );
+  }
   await tapWhenVisible(tester, _rankCityOption(cityId));
+  await pumpUntilAbsent(tester, _rankCityOption(cityId));
   content = await _loadedRanks(tester, season, cityId: cityId);
   expect(
     content.rewards,
@@ -575,8 +591,8 @@ Future<void> _verifyLeaderboards(WidgetTester tester) async {
     ratings.forScope(RatingTrack.outfield, cityId),
   );
   expect(
-    content.cities.singleWhere((value) => value.id == cityId).label,
-    city.label,
+    find.descendant(of: cityMenu, matching: find.text(city.label)),
+    findsOneWidget,
   );
 
   final rankPage = find.byType(FieldrushLeaderboardContent);

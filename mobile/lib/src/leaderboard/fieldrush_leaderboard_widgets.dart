@@ -119,10 +119,84 @@ class FieldrushLeaderboardContent extends StatelessWidget {
   final VoidCallback? onTogglePlacements, onMorePlacements, onFindGame;
   final Future<void> Function()? onRetryPlacements;
 
-  String get _cityName => cityId == null
-      ? 'Global'
-      : cities.where((c) => c.id == cityId).firstOrNull?.displayName ??
-            _marketLabel(cityId!);
+  FieldrushCity? get _city => cities.where((c) => c.id == cityId).firstOrNull;
+
+  String get _cityName =>
+      cityId == null ? 'Global' : _city?.displayName ?? _marketLabel(cityId!);
+
+  Widget _cityPicker() => PopupMenuButton<String>(
+    key: const ValueKey('ranks-city'),
+    tooltip: 'Choose city',
+    enabled: onCity != null && !loading,
+    onSelected: (value) {
+      final next = value == 'global' ? null : value;
+      if (next != cityId) onCity?.call(next);
+    },
+    offset: const Offset(0, 44),
+    color: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: _border),
+      borderRadius: BorderRadius.circular(18),
+    ),
+    itemBuilder: (_) => [
+      for (final city in <FieldrushCity?>[...cities, null])
+        PopupMenuItem<String>(
+          key: ValueKey('rank-scope-${city?.id ?? 'global'}'),
+          value: city?.id ?? 'global',
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(city?.label ?? 'Global', style: _jakarta(13)),
+                    if (city != null) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        'City leaderboard',
+                        style: _jakarta(
+                          10.5,
+                          color: _muted,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              if (city?.id == cityId)
+                const Icon(Icons.check, color: _green, size: 16),
+            ],
+          ),
+        ),
+    ],
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _border),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              _city?.label ?? _cityName,
+              style: _jakarta(12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.arrow_drop_down, size: 15, color: _muted),
+        ],
+      ),
+    ),
+  );
 
   bool get _home =>
       currentRating != null &&
@@ -207,41 +281,7 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-                child: Wrap(
-                  key: const ValueKey('ranks-city'),
-                  spacing: 7,
-                  runSpacing: 7,
-                  children: [
-                    for (final option in <FieldrushCity?>[null, ...cities])
-                      ChoiceChip(
-                        key: ValueKey('rank-scope-${option?.id ?? 'global'}'),
-                        label: Text(
-                          option?.displayName ?? 'Global',
-                          style: _jakarta(
-                            12,
-                            color: option?.id == cityId ? Colors.white : _ink,
-                          ),
-                        ),
-                        selected: option?.id == cityId,
-                        selectedColor: _green,
-                        backgroundColor: Colors.white,
-                        side: BorderSide(
-                          color: option?.id == cityId ? _green : _border,
-                        ),
-                        showCheckmark: false,
-                        shape: const StadiumBorder(),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: onCity == null
-                            ? null
-                            : (_) {
-                                if (option?.id != cityId) onCity!(option?.id);
-                              },
-                      ),
+                    _cityPicker(),
                   ],
                 ),
               ),
@@ -1332,6 +1372,11 @@ class _HeaderLayout extends StatelessWidget {
         children: [
           Expanded(child: children.first),
           children[1],
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .55),
+            child: children[2],
+          ),
         ],
       );
     },

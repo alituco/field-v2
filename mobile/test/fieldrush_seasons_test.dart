@@ -501,12 +501,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Changing the account city reorders an already mounted Ranks menu',
+    (tester) async {
+      final ratings = _Ratings(preferredCityId: 'phoenix');
+      await _pump(tester, _ranksScreen(ratings));
+      expect(await _openCityMenu(tester), 'phoenix');
+      await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+      await tester.pumpAndSettle();
+      ratings.preferredCityId = 'new-york';
+      fieldrushCityRevision.value++;
+      await tester.pumpAndSettle();
+      expect(ratings.pageScopes.last, (RatingTrack.outfield, null));
+      expect(await _openCityMenu(tester), 'new-york');
+    },
+  );
+
   for (final scenario in [
     (
-      name: 'earned city before preference',
+      name: 'earned city different from saved city',
       primary: 'phoenix',
       preferred: 'new-york',
       expected: 'phoenix',
+    ),
+    (
+      name: 'earned city without a preference',
+      primary: 'new-york',
+      preferred: null,
+      expected: 'new-york',
     ),
     (
       name: 'preferred city before placement',
@@ -543,6 +565,10 @@ void main() {
         );
         await _pump(tester, screen(0));
         expect(ratings.pageScopes.single, (RatingTrack.outfield, null));
+        expect(
+          await _openCityMenu(tester),
+          scenario.preferred ?? scenario.primary,
+        );
         await tester.tap(
           find.byKey(ValueKey('rank-scope-${scenario.expected}')),
         );
@@ -584,6 +610,14 @@ Map<String, Object> _seasonJson(String id, String start, String end) => {
   'starts_on': start,
   'ends_on': end,
 };
+
+Future<String?> _openCityMenu(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('ranks-city')));
+  await tester.pumpAndSettle();
+  return tester
+      .widget<PopupMenuItem<String>>(find.byType(PopupMenuItem<String>).first)
+      .value;
+}
 
 Widget _ranksScreen(_Ratings ratings) => LeaderboardScreen(
   clanRepository: _Clans(),
@@ -629,7 +663,8 @@ class _Ratings extends Fake
         SeasonLeaderboardRepository,
         SeasonRewardsRepository {
   _Ratings({this.primaryCityId = 'phoenix', this.preferredCityId});
-  final String? primaryCityId, preferredCityId;
+  final String? primaryCityId;
+  String? preferredCityId;
   bool failCatalog = false;
   FieldrushSeasonCatalog? catalog;
   FieldrushSeasonRewards? rewards;

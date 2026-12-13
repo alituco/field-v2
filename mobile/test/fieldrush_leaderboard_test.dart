@@ -175,8 +175,7 @@ void main() {
       final rankings = _RewardRankings(total: 2);
       await _pump(tester, rankings: rankings);
       expect(rankings.rewardCities, ['global']);
-      await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
-      await tester.pumpAndSettle();
+      await _choosePhoenix(tester);
       expect(rankings.rewardCities, ['global', 'global']);
       expect(find.text('GLOBAL PRIZE PLACES'), findsNothing);
       expect(find.text('\$150'), findsNothing);
@@ -187,11 +186,10 @@ void main() {
     'global prize details combine both roles and referrals on city and global views',
     (tester) async {
       await _pump(tester, rankings: _RewardRankings(total: 3));
-      expect(find.byKey(const ValueKey('rank-scope-global')), findsOneWidget);
+      expect(find.text('Global'), findsOneWidget);
       for (final scope in ['global', 'phoenix']) {
         if (scope == 'phoenix') {
-          await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
-          await tester.pumpAndSettle();
+          await _choosePhoenix(tester);
           expect(find.text('Prizes are global ›'), findsOneWidget);
           expect(find.text('GLOBAL PRIZE PLACES'), findsNothing);
         }
@@ -373,15 +371,14 @@ void main() {
     final rankings = _Rankings(region: 'bahrain');
     await _pump(tester, rankings: rankings);
     expect(rankings.requests.single.$3, 'global');
-    await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
-    await tester.pumpAndSettle();
+    await _choosePhoenix(tester);
     expect(rankings.requests.last.$3, 'phoenix');
     expect(
       find.text('Your rating is in Bahrain. This ladder is view only.'),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('ranks-standing')), findsNothing);
-    expect(find.text('Global'), findsOneWidget);
+    expect(find.text('Phoenix, AZ'), findsOneWidget);
     expect(find.text('Los Angeles'), findsNothing);
     expect(find.text('Bahrain'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -761,6 +758,15 @@ void main() {
       });
     }
   });
+}
+
+Future<void> _choosePhoenix(WidgetTester tester) async {
+  final picker = find.byKey(const ValueKey('ranks-city'));
+  await tester.ensureVisible(picker);
+  await tester.tap(picker);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _pump(

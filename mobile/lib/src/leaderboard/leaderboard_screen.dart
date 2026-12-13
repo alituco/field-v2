@@ -91,6 +91,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   @override
   void initState() {
     super.initState();
+    fieldrushCityRevision.addListener(_onCityChanged);
     _track = widget.ratingTrackController?.value ?? RatingTrack.outfield;
     widget.ratingTrackController?.addListener(_syncRatingTrack);
     _load();
@@ -115,8 +116,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     }
   }
 
+  void _onCityChanged() {
+    _cityId = null;
+    _load();
+  }
+
   @override
   void dispose() {
+    fieldrushCityRevision.removeListener(_onCityChanged);
     widget.ratingTrackController?.removeListener(_syncRatingTrack);
     super.dispose();
   }
@@ -202,7 +209,12 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         ]);
         if (!mounted || generation != _generation) return;
         ratings = initial[0] as FieldrushPlayerRatings;
-        _cities = initial[1] as List<FieldrushCity>;
+        // Keep the account city first while browsing other cities and seasons.
+        final cities = (initial[1] as List<FieldrushCity>).toList();
+        final homeId = ratings.preferredCityId ?? ratings.primaryCityId;
+        final homeIndex = cities.indexWhere((city) => city.id == homeId);
+        if (homeIndex > 0) cities.insert(0, cities.removeAt(homeIndex));
+        _cities = cities;
       }
       FieldrushSeasonRewards? rewards;
       String? rewardsError;
