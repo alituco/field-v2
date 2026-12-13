@@ -374,7 +374,7 @@ void main() {
       );
       expect(repo.requests, [(RatingTrack.outfield, null)]);
       expect(find.text('#8'), findsOneWidget);
-      expect(find.text('#2 in Phoenix'), findsOneWidget);
+      expect(find.text('#2 in Phoenix'), findsNothing);
       final picker = find.byKey(const ValueKey('ranks-city'));
       await tester.tap(picker);
       await tester.pumpAndSettle();
@@ -848,7 +848,7 @@ void main() {
         tester,
         FieldrushCityPicker(repository: cities, currentCityId: 'phoenix'),
       );
-      expect(find.text('Phoenix, AZ'), findsOneWidget);
+      expect(find.text('Phoenix, Arizona'), findsOneWidget);
       expect(find.text('New York'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('city-option-bahrain')));
       await tester.pumpAndSettle();

@@ -6,20 +6,11 @@ class FieldrushSeasonRewards {
   const FieldrushSeasonRewards({
     required this.minimumRatedGames,
     required this.prizesInCents,
-    this.outfieldPrizes = const [],
-    this.keeperPrizes = const [],
-    this.referralPrizes = 0,
     required this.players,
     this.currentPlayer,
     this.nextPlayer,
   });
 
-  final List<int> outfieldPrizes, keeperPrizes;
-  final int referralPrizes;
-  int get poolCents => [
-    ...outfieldPrizes,
-    ...keeperPrizes,
-  ].fold(referralPrizes, (total, cents) => total + cents);
   final int minimumRatedGames;
   final List<int> prizesInCents;
   final List<PlayerRatingLeaderboardEntry> players;
@@ -39,19 +30,7 @@ class FieldrushSeasonRewards {
             Map<String, dynamic>.from(value),
           )
         : null;
-    List<int> prizes(String key) {
-      final values = json[key] as List?;
-      if (values == null) return const [];
-      if (values.length != 3) {
-        throw const FormatException('Invalid prize amounts');
-      }
-      return values.map((v) => (v as num).toInt()).toList();
-    }
-
     return FieldrushSeasonRewards(
-      outfieldPrizes: prizes('outfield_prizes_cents'),
-      keeperPrizes: prizes('goalkeeper_prizes_cents'),
-      referralPrizes: (json['referral_prize_cents'] as num?)?.toInt() ?? 0,
       minimumRatedGames: (json['minimum_rated_games'] as num).toInt(),
       prizesInCents: [
         for (final key in [

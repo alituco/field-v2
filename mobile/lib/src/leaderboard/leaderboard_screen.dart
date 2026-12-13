@@ -84,8 +84,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   bool _clans = false;
   RatingTrack _track = RatingTrack.outfield;
   String? _cityId;
-  LeaderboardSeason? _nextSeason;
-  FieldrushSeasonRewards? _globalPool;
   List<FieldrushCity> _cities = const [FieldrushCity.phoenix];
 
   @override
@@ -170,7 +168,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       _placementError = null;
       _loadingPlacements = false;
       _rewards = null;
-      _globalPool = null;
       _rewardsError = null;
       _ratings = null;
     });
@@ -181,7 +178,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             .loadSeasons();
         if (!mounted || generation != _generation) return;
         _seasons = catalog.visibleSeasons;
-        _nextSeason = catalog.nextSeason;
         final current = catalog.currentSeason;
         _season = _useCurrentSeason || _lastActiveSeasonId != current.id
             ? current
@@ -219,7 +215,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       FieldrushSeasonRewards? rewards;
       String? rewardsError;
       final rewardsFuture = () async {
-        if (repository is! SeasonRewardsRepository) return;
+        if (repository is! SeasonRewardsRepository || _cityId != null) return;
         try {
           rewards = await (repository as SeasonRewardsRepository)
               .loadSeasonRewards(
@@ -295,8 +291,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         _placementTotal = placementPage?.totalCount ?? 0;
         _placementNextOffset = placementPage?.nextOffset;
         _placementError = placementError;
-        _globalPool = rewards;
-        _rewards = _cityId == null ? rewards : null;
+        _rewards = rewards;
         _rewardsError = rewardsError;
       });
     } catch (error) {
@@ -501,8 +496,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       season: _season,
       seasons: _seasons,
       rewards: _rewards,
-      globalPool: _globalPool,
-      nextSeason: _lastActiveSeasonId == _season.id ? _nextSeason : null,
       rewardsError: _rewardsError,
       onSeason: (season) {
         setState(() {

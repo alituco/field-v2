@@ -6,7 +6,6 @@ class FieldrushSeasonCatalog {
   FieldrushSeasonCatalog({
     required List<LeaderboardSeason> seasons,
     required this.currentSeasonId,
-    this.nextSeason,
     DateTime? today,
   }) : seasons = List.unmodifiable(
          [...seasons]..sort((a, b) => a.startsOn.compareTo(b.startsOn)),
@@ -15,7 +14,6 @@ class FieldrushSeasonCatalog {
 
   final List<LeaderboardSeason> seasons;
   final String? currentSeasonId;
-  final LeaderboardSeason? nextSeason;
   final DateTime _today;
 
   /// Hidden and unpublished ladders are not selectable. A scheduled season
@@ -75,11 +73,6 @@ class FieldrushSeasonCatalog {
         LeaderboardSeason.fromJson(Map<String, dynamic>.from(season as Map)),
     ],
     currentSeasonId: json['current_season_id'] as String?,
-    nextSeason: json['next_season'] is Map
-        ? LeaderboardSeason.fromJson(
-            Map<String, dynamic>.from(json['next_season'] as Map),
-          )
-        : null,
     // The server's Phoenix day keeps season selection correct even when a
     // device clock is wrong or the device is in a different timezone.
     today: json['today'] is String

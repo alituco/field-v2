@@ -111,24 +111,45 @@ class _FieldrushCityPickerState extends State<FieldrushCityPicker> {
     future: _future,
     builder: (context, snapshot) {
       if (_lock case final lock?) return _blocked(context, lock);
-      return FieldrushModal(
-        title: 'Change city',
-        description:
-            'Your game list will change. Your skill rating and global rank stay the same. Your local rank follows where you play most this season.',
-        headerAction: IconButton(
-          key: const ValueKey('city-picker-close'),
-          onPressed: _saving == null ? () => Navigator.pop(context) : null,
-          icon: const Icon(Icons.close),
-          tooltip: 'Close',
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Builder(
-              builder: (context) {
-                if (snapshot.hasError) {
-                  return TextButton(
+      final cities = snapshot.data?.where((city) => city.active).toList() ?? [];
+      final phoenix = cities.indexWhere((city) => city.id == 'phoenix');
+      if (phoenix > 0) cities.insert(0, cities.removeAt(phoenix));
+      final current = cities
+          .where((city) => city.id == widget.currentCityId)
+          .firstOrNull;
+      // With two cities the sheet offers the only other destination. Only
+      // pressing Switch commits the change.
+      final selected =
+          _selection ??
+          (cities.length == 2 && current != null
+              ? cities.firstWhere((city) => city.id != current.id)
+              : current);
+      final canSwitch = selected != null && selected.id != widget.currentCityId;
+      return PopScope(
+        canPop: _saving == null,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            boxShadow: [
+              BoxShadow(
+                color: Color(0x80172415),
+                offset: Offset(0, -20),
+                blurRadius: 44,
+                spreadRadius: -20,
+              ),
+            ],
+          ),
+          child: FieldrushModal(
+            title: 'Change city',
+            compactHeader: true,
+            description:
+                'You’ll see games in your new city. Your skill rating and global rank stay the same.',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (snapshot.hasError)
+                  TextButton(
                     onPressed: () {
                       final next = _load();
                       setState(() {
@@ -136,94 +157,152 @@ class _FieldrushCityPickerState extends State<FieldrushCityPicker> {
                       });
                     },
                     child: const Text('Could not load cities. Try again'),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const FieldLoadingContent(
-                    label: 'Loading cities',
-                    rows: 2,
-                  );
-                }
-                final cities = snapshot.data!.where((c) => c.active).toList();
-                if (cities.isEmpty) {
-                  return const Text('No cities are available yet.');
-                }
-                final current = cities
-                    .where((item) => item.id == widget.currentCityId)
-                    .firstOrNull;
-                final selected = _selection;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final city in cities)
-                      ListTile(
-                        key: ValueKey('city-option-${city.id}'),
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          city.label,
-                          style: const TextStyle(
-                            fontFamily: 'PlusJakartaSans',
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        trailing: Icon(
-                          city.id == (selected?.id ?? widget.currentCityId)
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_off,
-                          color: FieldrushAuthTheme.forest,
-                        ),
-                        onTap: _saving != null
-                            ? null
-                            : () => setState(() {
-                                _selection = city;
-                                _error = null;
-                              }),
-                      ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      key: const ValueKey('city-confirm'),
-                      onPressed:
-                          _saving != null ||
-                              selected == null ||
-                              selected.id == widget.currentCityId
-                          ? null
-                          : () => _choose(selected),
+                  )
+                else if (!snapshot.hasData)
+                  const FieldLoadingContent(label: 'Loading cities', rows: 2)
+                else if (cities.isEmpty)
+                  const Text('No cities are available yet.')
+                else
+                  _cityList(cities, selected),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Semantics(
+                      liveRegion: true,
                       child: Text(
-                        _saving != null
-                            ? 'Saving…'
-                            : selected == null ||
-                                  selected.id == widget.currentCityId
-                            ? 'Choose a different city'
-                            : 'Switch to ${selected.displayName}',
+                        _error!,
+                        style: const TextStyle(
+                          color: FieldrushAuthTheme.danger,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: _saving == null
-                          ? () => Navigator.pop(context)
-                          : null,
-                      child: Text(
-                        current == null
-                            ? 'Cancel'
-                            : 'Keep ${current.displayName}',
-                      ),
-                    ),
-                  ],
-                );
-              },
+                  ),
+              ],
             ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
+            actions: [
+              if (cities.isNotEmpty)
+                FilledButton(
+                  key: const ValueKey('city-confirm'),
+                  style: FilledButton.styleFrom(
+                    textStyle: FieldrushModal.bodyStyle.copyWith(
+                      fontSize: 13.5,
+                      height: 1,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  onPressed: _saving == null && canSwitch
+                      ? () => _choose(selected)
+                      : null,
+                  child: Text(
+                    _saving != null
+                        ? 'Saving…'
+                        : canSwitch
+                        ? 'Switch to ${selected.displayName}'
+                        : 'Choose a different city',
+                  ),
+                ),
+              OutlinedButton(
+                key: const ValueKey('city-picker-close'),
+                style: OutlinedButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: FieldrushModal.bodyStyle.copyWith(
+                    fontSize: 12.5,
+                    height: 1,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                onPressed: _saving == null
+                    ? () => Navigator.pop(context)
+                    : null,
                 child: Text(
-                  _error!,
-                  style: const TextStyle(color: FieldrushAuthTheme.danger),
+                  current == null ? 'Cancel' : 'Keep ${current.displayName}',
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       );
     },
+  );
+
+  Widget _cityList(List<FieldrushCity> cities, FieldrushCity? selected) =>
+      Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: FieldrushAuthTheme.border),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(1),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final city in cities) ...[
+                if (city != cities.first)
+                  const Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: Color(0xFFF0ECE0),
+                  ),
+                _option(city, selected?.id == city.id),
+              ],
+            ],
+          ),
+        ),
+      );
+
+  Widget _option(FieldrushCity city, bool selected) => Semantics(
+    selected: selected,
+    button: true,
+    inMutuallyExclusiveGroup: true,
+    child: InkWell(
+      key: ValueKey('city-option-${city.id}'),
+      onTap: _saving != null
+          ? null
+          : () => setState(() {
+              _selection = city;
+              _error = null;
+            }),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                city.id == 'phoenix' ? 'Phoenix, Arizona' : city.label,
+                style: const TextStyle(
+                  fontFamily: 'Outfit',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 17,
+                  height: 1.15,
+                  letterSpacing: -.17,
+                  color: FieldrushAuthTheme.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected ? FieldrushAuthTheme.forest : null,
+                border: selected
+                    ? null
+                    : Border.all(color: const Color(0xFFCFC8B4), width: 2),
+              ),
+              child: selected
+                  ? const Icon(
+                      Icons.check_rounded,
+                      size: 14,
+                      color: Colors.white,
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    ),
   );
 }
