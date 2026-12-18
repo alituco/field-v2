@@ -14,6 +14,7 @@ const migration = async file => db.exec(await readFile(new URL("../migrations/"+
 try {
   await createBroadcastFixture(db);
   await db.exec("create table replay_goal_scans(source_type text,match_id uuid,video_id text,status text,goal_positions jsonb,primary key(source_type,match_id,video_id))");
+  await db.exec("create function fieldrush_private.is_credited_replay_goal(text,uuid,uuid) returns boolean language sql as 'select true'");
   await migration("20261217000100_broadcast_operations.sql");
   await migration("20261217000200_private_recording_review.sql");
   const ref=randomUUID(),admin=randomUUID();
@@ -34,7 +35,9 @@ try {
     await query("insert into "+game+"(id,status,venue) values($1,'LIVE','Pitch 1')",id);
     await query("insert into "+assign+"("+fk+",referee_id) values($1,$2)",id,ref);
     await query("insert into broadcast_devices(device_key,display_name) values($1,'Laptop')",key);
-    await query("insert into broadcast_device_credentials(device_key,owner_profile_id,match_kind,"+fk.replace(/^game_id$/,"open_queue_game_id")+",token_hash,expires_at,pitch_key,created_at) values($1,$2,$3,$4,$5,now()+interval '1 day','pitch',now()-interval '5 hours')",key,ref,kind,id,live);
+    await query("insert into broadcast_device_credentials(device_key,owner_profile_id,match_kind,"+fk.replace(/^game_id$/,"open_queue_game_id")+",token_hash,expires_at,pitch_key,created_at) values($1,$2,$3,$4,$5,now()+interval '1 day','pitch',now()-interval '8 hours')",key,ref,kind,id,live);
+    if(kind==="SOLO") await query("update open_queue_games set starts_at=now()-interval '3 hours',ends_at=now()-interval '10 minutes' where id=$1",id);
+    else await query("update fixtures set match_date=(now() at time zone 'UTC')::date,time_slot=to_char(now() at time zone 'UTC','HH24:MI') where id=$1",id);
     const auth=await value("select authorize_broadcast_upload($1,$2)",live,upload);
     assert.equal(auth.matchId,id);
     assert.deepEqual(await value("select authorize_broadcast_upload($1,$2)",live,upload),auth);
@@ -54,6 +57,7 @@ try {
     await query("update referee_profiles set is_active=true where profile_id=$1",ref);
     const start=new Date(Date.now()-4*3600000),end=new Date(Date.now()-300000);
     const begin=()=>value("select begin_broadcast_recovery($1,$2,'backup.mp4',999999,$3,$4,'[]',250)",upload,start,end,hash("file"));
+    await assert.rejects(query("select begin_broadcast_recovery($1,now()-interval '6 hours','backup.mp4',999999,now()-interval '5 hours',$2,'[]',250)",upload,hash("early")),/saved times/);
     const expired=await begin();
     await query("select store_broadcast_recovery_upload($1,$2,$3,'https://upload.videodelivery.net/expired')",upload,expired.id,hash(id+"old").slice(0,32));
     await query("update broadcast_recording_recoveries set expires_at=now()-interval '1 hour' where id=$1",expired.id);

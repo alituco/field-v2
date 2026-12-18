@@ -103,4 +103,3 @@ export async function selectGame(agent, deviceKey, forget = false) {
   agent.error = null;
   agent.reachable = false;
 }
-

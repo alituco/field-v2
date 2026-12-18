@@ -109,7 +109,9 @@ export class UploadQueue {
     const data = await response.json();
     if (!response.ok) {
       const message = safeMessage(data?.error || 'The recording service is temporarily unavailable.');
-      if (response.status < 500 && ![408, 429].includes(response.status)) throw needsAction(message);
+      if (response.status < 500 && ![408, 429].includes(response.status) && !/being prepared|temporarily unavailable/i.test(message)) {
+        throw needsAction(message);
+      }
       throw new Error(message);
     }
     if (!body && data.uploadId !== job.uploadId) throw needsAction('The review response belongs to a different file.');
@@ -118,7 +120,12 @@ export class UploadQueue {
 
   async inspect(job, grant, signal) {
     const result = await this.request(job, grant, signal);
-    if (['FAILED', 'EXPIRED'].includes(result.status)) {
+    if (result.status === 'FAILED') {
+      await this.patch(job.id, { status: 'ACTION_REQUIRED', uploaded: false, uploadId: null, uploadUrl: null,
+        reason: 'Processing failed. Check the original and retry.' });
+      return;
+    }
+    if (result.status === 'EXPIRED') {
       await this.patch(job.id, { status: 'QUEUED', uploaded: false, uploadId: null, uploadUrl: null, retryAt: this.now() + 5000 });
       return;
     }
@@ -215,4 +222,3 @@ export class UploadQueue {
       ...(reset ? { uploadId: null, uploadUrl: null, uploaded: false } : {}) });
   }
 }
-

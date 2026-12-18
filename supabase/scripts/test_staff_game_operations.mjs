@@ -49,6 +49,10 @@ try {
       values($1,'OPEN','Pitch 1',now()+$2*interval '1 minute',now()+($2+60)*interval '1 minute',gen_random_uuid(),$3)`,
       id,id===adjacent?75:15,id===adjacent?"Phoenix":"Bahrain");
   }
+  const stale=randomUUID();
+  await query(`insert into open_queue_games(id,status,venue,starts_at,ends_at)
+    values($1,'CANCELLED','July',now()-interval '90 days',now()-interval '89 days')`,stale);
+  await query("insert into open_queue_broadcasts(game_id,status) values($1,'STARTING')",stale);
   const action=(who,name,item=null,phone=null)=>query("select ops_action($1,$2,$3,'SOLO',$4)",who,name,item,phone);
   const inbox=(who)=>value("select ops_inbox($1)",who);
   const monitor=()=>value("select ops_monitor($1)",admin);
@@ -106,6 +110,7 @@ try {
   await assign(b,replacement,"Kit 2");
   await query("update open_queue_games set status='LIVE' where id in ($1,$2)",a,extra);
   await scan();
+  assert.equal((await monitor()).games.some(g=>g.id===stale),false,"Ignore abandoned historical game without reservation");
   assert.equal((await monitor()).games.find(g=>g.id===extra).issues.length,0,"No camera alert on game-only kickoff");
   const key="paired-"+a;
   await query("insert into broadcast_devices(device_key,display_name,last_seen_at,metadata) values($1,'Laptop',now(),'{\"recording\":true}')",key);
@@ -114,15 +119,17 @@ try {
   await query(`insert into broadcast_upload_grants(device_key,owner_profile_id,match_kind,match_id,token_hash,starts_at,ends_at,expires_at)
     values($1,$2,'SOLO',$3,repeat('b',64),now(),now()+interval '1 hour',now()+interval '1 day')`,key,ref,a);
   await query("insert into open_queue_broadcasts(game_id,status,stream_started_at,device_key) values($1,'LIVE',now(),$2)",a,key);
-  await assign(b,null,null,await revision(b));
+  await assert.rejects(assign(b,null,null,await revision(b)),/Confirm the change/);
+  await assign(b,null,null,await revision(b),"Shift cancelled");
   await assert.rejects(assign(a,null,null,await revision(a)),/replacement/);
   await assert.rejects(assign(a,replacement,"Kit 1",await revision(a)),/handover/);
   assert.equal((await assign(a,replacement,"Kit 1",await revision(a),"Shift change")).transferred,true);
   assert.equal(await value("select owner_profile_id from broadcast_device_credentials"),replacement);
   assert.equal(await value("select owner_profile_id from broadcast_upload_grants"),ref);
-  assert.equal(await value("select status from open_queue_broadcasts"),"LIVE");
+  assert.equal(await value("select status from open_queue_broadcasts where device_key is not null"),"LIVE");
   assert.equal((await inbox(ref)).shifts.length,0);
   await assert.rejects(query("select broadcast_match_context($1,'SOLO',$2)",ref,a),/not assigned/);
+  await db.exec("update open_queue_broadcasts set stream_started_at=now()-interval '5 minutes' where status='LIVE'");
   await query("update broadcast_devices set last_seen_at=now()-interval '61 seconds'");
   await scan(); await scan();
   let incident=(await monitor()).games.find(g=>g.id===a).issues[0];
@@ -135,7 +142,8 @@ try {
   assert.equal((await monitor()).games.find(g=>g.id===a).issues[0].acknowledged,true);
   await db.exec(`update broadcast_devices set metadata='{"offlineRecording":true}'`);
   await scan();
-  assert.equal((await monitor()).games.find(g=>g.id===a).issues.length,0);
+  assert.deepEqual((await monitor()).games.find(g=>g.id===a).issues.map(i=>i.title),
+    ["Review the interrupted recording"],"Declared offline capture suppresses outages while retaining review");
   await query(`insert into broadcast_recording_recoveries(device_key,match_kind,match_id,recording_started_at,file_name,file_size,original_replay,status)
     values($1,'SOLO',$2,now(),'local.mkv',1000,'{}','PENDING_REVIEW')`,key,a);
   assert.match((await inbox(admin)).messages[0].title,/review/);
@@ -145,5 +153,8 @@ try {
   await query("select ops_assign($1,'CLAN',$2,$3,'C3',null,null,false)",admin,extra,ref);
   await query("update fixtures set status='CANCELLED' where id=$1",extra);
   assert.match((await inbox(ref)).messages[0].title,/cancelled/);
+  await assign(b,ref,"Kit B");
+  await query("delete from open_queue_games where id=$1",b);
+  assert.match((await inbox(ref)).messages[0].title,/removed/);
   console.log("Staff assignments, handover, reminders, SMS leases, monitoring, escalation, reviews and permissions passed.");
 } finally { await db.close(); }

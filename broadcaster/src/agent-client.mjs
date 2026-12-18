@@ -162,6 +162,7 @@ export class AgentClient {
       if (session.deviceKey !== paired.deviceKey || session.matchKind !== paired.matchKind || session.matchId !== paired.matchId) throw new Error('Pairing did not match this laptop.');
       this.session = session;
       this.reachable = true;
+      await this.onSession?.();
       const status = await this.obs.status();
       await this.request('/api/broadcast-agent/heartbeat', { method: 'POST', body: {
         deviceKey: paired.deviceKey, displayName: paired.displayName,

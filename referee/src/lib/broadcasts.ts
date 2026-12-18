@@ -25,6 +25,7 @@ export type BroadcastStatus =
 export type FixtureBroadcast = {
   attemptId?: string | null;
   needsReview?: boolean;
+  checkingSegments?: boolean;
   deviceKey?: string | null;
   recoveryUploadId?: string | null;
   matchKind?: "CLAN" | "SOLO";
@@ -135,9 +136,11 @@ export async function queueBroadcastStart(
   db: SupabaseClient,
   fixtureId: string,
   requestedBy: string,
+  expectedKey: string,
 ) {
   await ensureFixtureBroadcast(db, fixtureId, requestedBy);
-  const { error } = await db.rpc("reserve_broadcast_start", {
+  const { error } = await db.rpc("reserve_paired_broadcast", {
+    expected_key: expectedKey,
     actor_id: requestedBy, kind: "CLAN", target_id: fixtureId,
   });
 
@@ -150,12 +153,13 @@ export async function queueBroadcastStop(
   fixtureId: string,
   requestedBy: string,
   delaySeconds = 0,
+  expectedAttempt?: string,
 ) {
   const broadcast = await getFixtureBroadcast(db, fixtureId);
   if (!broadcast?.deviceKey || broadcast.streamStoppedAt) return broadcast;
   const { error } = await db.rpc("queue_broadcast_stop", {
     actor_id: requestedBy, kind: "CLAN", target_id: fixtureId,
-    expected_attempt: broadcast.attemptId, delay_seconds: delaySeconds,
+    expected_attempt: expectedAttempt ?? broadcast.attemptId, delay_seconds: delaySeconds,
   });
   if (error) throw new Error("Could not queue stream stop. " + error.message);
   return getFixtureBroadcast(db, fixtureId);
@@ -328,9 +332,11 @@ export async function queueOpenQueueBroadcastStart(
   db: SupabaseClient,
   gameId: string,
   requestedBy: string,
+  expectedKey: string,
 ) {
   await ensureOpenQueueBroadcast(db, gameId, requestedBy);
-  const { error } = await db.rpc("reserve_broadcast_start", {
+  const { error } = await db.rpc("reserve_paired_broadcast", {
+    expected_key: expectedKey,
     actor_id: requestedBy, kind: "SOLO", target_id: gameId,
   });
   if (error) throw new Error(`Could not start solo broadcast: ${error.message}`);
@@ -342,12 +348,13 @@ export async function queueOpenQueueBroadcastStop(
   gameId: string,
   requestedBy: string,
   delaySeconds = 0,
+  expectedAttempt?: string,
 ) {
   const broadcast = await getOpenQueueBroadcast(db, gameId);
   if (!broadcast?.deviceKey || broadcast.streamStoppedAt) return broadcast;
   const { error } = await db.rpc("queue_broadcast_stop", {
     actor_id: requestedBy, kind: "SOLO", target_id: gameId,
-    expected_attempt: broadcast.attemptId, delay_seconds: delaySeconds,
+    expected_attempt: expectedAttempt ?? broadcast.attemptId, delay_seconds: delaySeconds,
   });
   if (error) throw new Error("Could not queue stream stop. " + error.message);
   return getOpenQueueBroadcast(db, gameId);
@@ -517,15 +524,13 @@ export async function markBroadcastStopped(
 
   await setCloudflareLiveInputEnabled(broadcast.liveInputId, false);
   const stoppedAt = new Date().toISOString();
-  const replayUrl = broadcast.replayHlsUrl ?? (broadcast.activeVideoId
-    ? cloudflareHlsUrl(broadcast.activeVideoId)
-    : null);
   const { error } = await db
     .from("fixture_broadcasts")
     .update({
       status: "PROCESSING",
       stream_stopped_at: stoppedAt,
-      replay_hls_url: broadcast.needsReview ? null : replayUrl,
+      checking_segments: true,
+      replay_hls_url: null,
       error_message: null,
     })
     .eq("fixture_id", fixtureId).eq("live_input_id", broadcast.liveInputId)
@@ -549,13 +554,11 @@ export async function markOpenQueueBroadcastStopped(
   }
   await setCloudflareLiveInputEnabled(broadcast.liveInputId, false);
   const stoppedAt = new Date().toISOString();
-  const replayUrl = broadcast.replayHlsUrl ?? (broadcast.activeVideoId
-    ? cloudflareHlsUrl(broadcast.activeVideoId)
-    : null);
   const { error } = await db.from("open_queue_broadcasts").update({
     status: "PROCESSING",
     stream_stopped_at: stoppedAt,
-    replay_hls_url: broadcast.needsReview ? null : replayUrl,
+    checking_segments: true,
+      replay_hls_url: null,
     error_message: null,
   })
     .eq("game_id", gameId).eq("live_input_id", broadcast.liveInputId)
@@ -613,19 +616,23 @@ async function refreshStoppedRecording(
   broadcast: FixtureBroadcast,
 ): Promise<string | null> {
   const recordings = await listCloudflareLiveInputVideos(broadcast.liveInputId!);
-  const earliest = Math.max(
-    broadcast.streamRequestedAt ? Date.parse(broadcast.streamRequestedAt) - 60_000 : 0,
-    broadcast.streamStartedAt ? Date.parse(broadcast.streamStartedAt) : 0,
-  );
-  const latest = recordings.filter(video => Boolean(video.uid) &&
-    (video.uid === broadcast.activeVideoId ||
-      (video.created && Date.parse(video.created) >= earliest)))
-    .sort((left, right) => (right.created ?? "").localeCompare(left.created ?? ""))[0];
-  if (!latest?.uid || latest.uid === broadcast.activeVideoId) return broadcast.activeVideoId;
+  // Count every segment since this attempt started, even if a later live
+  // poll has already overwritten the original stream_started_at timestamp.
+  const earliest = broadcast.streamRequestedAt ? Date.parse(broadcast.streamRequestedAt) - 60_000 : 0;
+  const segments = recordings.filter(video => Boolean(video.uid) &&
+    (video.uid === broadcast.activeVideoId || !video.created || Date.parse(video.created) >= earliest))
+    .sort((left, right) => (right.created ?? "").localeCompare(left.created ?? ""));
+  const latest = segments[0];
+  const ids = new Set(segments.map(video => video.uid));
+  if (broadcast.activeVideoId) ids.add(broadcast.activeVideoId);
+  const split = ids.size > 1;
+  const videoId = latest?.uid ?? broadcast.activeVideoId;
+  if (!broadcast.checkingSegments && !split && videoId === broadcast.activeVideoId) return videoId;
   let update = db.from(table).update({
-    active_video_id: latest.uid,
-    ...(broadcast.activeVideoId ? { needs_review: true } : {}),
-    stream_started_at: validRecordingTimestamp(latest.created) ?? broadcast.streamStartedAt,
+    active_video_id: videoId,
+    checking_segments: false,
+    ...(split ? { needs_review: true } : {}),
+    stream_started_at: validRecordingTimestamp(latest?.created) ?? broadcast.streamStartedAt,
     replay_hls_url: null,
     recording_ready_at: null,
   }).eq(idColumn, matchId).is("recovery_upload_id", null)
@@ -636,7 +643,7 @@ async function refreshStoppedRecording(
   update = broadcast.streamRequestedAt ? update.eq("stream_requested_at", broadcast.streamRequestedAt) : update.is("stream_requested_at", null);
   const { data, error } = await update.select(idColumn).maybeSingle();
   if (error) throw error;
-  return data ? latest.uid : null;
+  return data && !split ? videoId : null;
 }
 
 function normalizeBroadcast(row: Record<string, unknown>): FixtureBroadcast {
@@ -644,6 +651,7 @@ function normalizeBroadcast(row: Record<string, unknown>): FixtureBroadcast {
     deviceKey: nullableString(row.device_key),
     attemptId: nullableString(row.attempt_id),
     needsReview: row.needs_review === true,
+    checkingSegments: row.checking_segments === true,
     recoveryUploadId: nullableString(row.recovery_upload_id),
     matchKind: "CLAN",
     fixtureId: String(row.fixture_id),
@@ -669,6 +677,7 @@ function normalizeOpenQueueBroadcast(
     deviceKey: nullableString(row.device_key),
     attemptId: nullableString(row.attempt_id),
     needsReview: row.needs_review === true,
+    checkingSegments: row.checking_segments === true,
     recoveryUploadId: nullableString(row.recovery_upload_id),
     matchKind: "SOLO",
     fixtureId: gameId,

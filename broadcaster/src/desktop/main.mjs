@@ -77,7 +77,8 @@ async function refreshState() {
   if (owned.target && owned.recordingStartedAt && !operationBusy && !agent.busy) {
     await obs.noteCoverage(status, agent.reachable).catch(() => { stateError = 'Could not save connection history. Check the disk.'; });
   }
-  const outputUncertain = !status.connected && Boolean(owned.streamingOwned || owned.recordingOwned || owned.testStream || owned.localTest);
+  const outputUncertain = !status.connected && Boolean(owned.streamingOwned || owned.recordingOwned || owned.testStream ||
+    owned.localTest || owned.outputSessionId || owned.recordIntent || owned.streamIntent);
   if ((status.streaming || status.recording || outputUncertain || operationBusy) && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension');
   if (!status.streaming && !status.recording && !outputUncertain && !operationBusy && blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined; }
   let freeBytes = null;
@@ -180,6 +181,18 @@ function createControllers() {
   agent = new AgentClient({ store, obs: controller, development: !app.isPackaged, onChange: () => void refresh() });
   queue = new UploadQueue(store, { development: !app.isPackaged });
   agent.version = app.getVersion();
+  agent.onSession = async () => {
+    const pair = store.value.pairing;
+    if (!pair || grantFor(store.value, pair) || outputsBusy() || operationBusy) return;
+    if (agent.nextPreparation > Date.now()) return;
+    agent.nextPreparation = Date.now() + 60_000;
+    try {
+      // Includes 0.3 upgrades and lost authorization responses. Keep this
+      // best-effort so an unavailable recording service does not block play.
+      await prepareGame(agent);
+      if (stateError?.startsWith('Paired. Offline preparation failed.')) stateError = null;
+    } catch (error) { stateError = 'Paired. Offline preparation failed. ' + safeMessage(error); }
+  };
   agent.beforeStart = async () => {
     await queue.interrupt();
     if (!(await controller.status()).recording) await preflight();
@@ -227,6 +240,9 @@ app.whenReady().then(async () => {
   if (channel === 'stable') {
     const { default: updaterModule } = await import('electron-updater');
     updates = new IdleUpdates(updaterModule.autoUpdater, canUpdate);
+    updaterModule.autoUpdater.on('error', () => {
+      if (installing) { installing = false; progress = null; }
+    });
   }
   if (store.value.pendingLink && new URL(store.value.pendingLink.url).origin === store.value.server) {
     qr = await QRCode.toDataURL(store.value.pendingLink.url, { width: 240 });
@@ -444,8 +460,12 @@ app.whenReady().then(async () => {
     installing = true;
     progress = 'Downloading and verifying the update…';
     await refresh();
-    try { await updates.install(); }
-    finally { installing = false; progress = null; }
+    try {
+      // macOS signature verification continues asynchronously until quit.
+      // Hold the idle reservation until the native updater quits or fails.
+      await updates.install();
+      progress = 'Restarting Broadcaster…';
+    } catch (error) { installing = false; progress = null; throw error; }
   });
   handle('stop-local', () => operation(async () => {
     const answer = await dialog.showMessageBox(window, { type: 'warning', message: 'Stop video on this laptop?', detail: 'This stops the live video and local recording. The match clock and scoring continue.', buttons: ['Keep broadcasting', 'Stop video and recording'], cancelId: 0, defaultId: 0 });

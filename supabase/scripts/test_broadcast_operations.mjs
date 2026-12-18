@@ -66,7 +66,9 @@ try {
   assert.equal(await value("select count(*)::int from broadcast_attempt_history where live_input_id='inputA'"),1);
   await exec("select confirm_broadcast_link($1,'SOLO',$2,$3,$4,'New laptop',now()+interval '5 minutes')",a.actor,a.id,digest(),digest());
   const newDevice = await value("update broadcast_devices set obs_connected=true,last_seen_at=now() where display_name='New laptop' returning device_key");
-  assert.equal(await start(a),newDevice);
+  await assert.rejects(exec("select reserve_paired_broadcast($1,'SOLO',$2,$3)",a.actor,a.id,a.device),/laptop changed/);
+  assert.equal(await value("select status from open_queue_broadcasts where game_id=$1",a.id),"READY");
+  assert.equal(await value("select reserve_paired_broadcast($1,'SOLO',$2,$3)",a.actor,a.id,newDevice),newDevice);
   await exec("select queue_broadcast_stop($1,'SOLO',$2,$3,0)",a.actor,a.id,attempt);
   assert.equal(await value("select status from open_queue_broadcasts where game_id=$1",a.id),"STARTING");
   await exec("update open_queue_broadcasts set live_input_id='inputB' where game_id=$1",b.id);
@@ -74,6 +76,12 @@ try {
   assert.equal(await value("select count(*)::int from broadcast_commands where device_key=$1 and action='STOP_STREAM' and available_at<=now()",b.device),1);
   assert.equal(await value("select count(*)::int from open_queue_broadcasts where status='STARTING'"),9);
   assert.equal(await value("select count(*)::int from open_queue_games where status='LIVE'"),11);
+  const third = games[2];
+  await exec("update referee_profiles set role='admin' where profile_id=$1",a.actor);
+  const forced = await value("select begin_broadcast_device_revocation($1,$2)",a.actor,third.device);
+  assert.equal(forced.replacing,true);
+  await exec("select replace_broadcast_laptop($1,'SOLO',$2,$3,true,null)",a.actor,third.id,third.device);
+  assert.equal(await value("select status='READY' and not needs_review from open_queue_broadcasts where game_id=$1",third.id),true);
   await db.exec("set role authenticated");
   await assert.rejects(exec("select * from broadcast_attempt_history"),/permission denied/);
   await assert.rejects(replace(a.actor),/permission denied/);

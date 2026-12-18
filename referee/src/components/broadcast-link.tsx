@@ -18,6 +18,7 @@ export function BroadcastLink({ accessToken, matchKind, matchId, onPaired }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const video = useRef<HTMLVideoElement>(null);
+  const lastPreview = useRef("");
   const requestLink = useCallback(async (link: string, confirm = false) => {
     setScanning(false);
     setBusy(true);
@@ -43,7 +44,10 @@ export function BroadcastLink({ accessToken, matchKind, matchId, onPaired }: {
 
   useEffect(() => {
     const link = new URLSearchParams(location.hash.slice(1)).get("link");
-    if (link) void requestLink(link);
+    if (link && lastPreview.current !== link) {
+      lastPreview.current = link;
+      void requestLink(link);
+    }
   }, [requestLink]);
 
   useEffect(() => {

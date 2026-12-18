@@ -156,4 +156,3 @@ test('idle updater defers checking and rejects a restart when the laptop becomes
   assert.deepEqual(calls, ['check', 'download']);
   assert.match(updates.state.error, /unchanged/);
 });
-

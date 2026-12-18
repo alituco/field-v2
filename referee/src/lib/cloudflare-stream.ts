@@ -77,17 +77,23 @@ export function getCloudflareLiveInput(inputId: string) {
   );
 }
 
-export function setCloudflareLiveInputEnabled(
+export async function setCloudflareLiveInputEnabled(
   inputId: string,
   enabled: boolean,
 ) {
-  return cloudflareRequest<CloudflareLiveInput>(
+  const updated = await cloudflareRequest<CloudflareLiveInput>(
     `/stream/live_inputs/${encodeURIComponent(inputId)}`,
     {
       method: "PUT",
       body: JSON.stringify({ enabled }),
     },
   );
+  const input = updated.uid === inputId && updated.enabled === enabled ? updated : await getCloudflareLiveInput(inputId);
+  if (input.uid !== inputId || input.enabled !== enabled) {
+    throw new Error("Could not verify live input status. Retry before changing laptops.");
+  }
+  lifecycleChecks.delete(inputId);
+  return input;
 }
 
 const lifecycleChecks = new Map<string, { until: number; response: Promise<CloudflareLifecycle> }>();

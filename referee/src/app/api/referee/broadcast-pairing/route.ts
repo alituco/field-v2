@@ -88,8 +88,10 @@ export async function DELETE(request: NextRequest) {
       if (error) throw new Error(error.message);
       if (data.inputId) {
         await setCloudflareLiveInputEnabled(data.inputId, false);
-        if (data.matchKind === "SOLO") await markOpenQueueBroadcastStopped(context.db, data.matchId, body.deviceKey);
-        else await markBroadcastStopped(context.db, data.matchId, body.deviceKey);
+        if (!data.replacing) {
+          if (data.matchKind === "SOLO") await markOpenQueueBroadcastStopped(context.db, data.matchId, body.deviceKey);
+          else await markBroadcastStopped(context.db, data.matchId, body.deviceKey);
+        }
       }
       if (data.testInputId) {
         await cleanupRevokedCameraTest(
@@ -97,6 +99,14 @@ export async function DELETE(request: NextRequest) {
           String(data.testInputId),
           cloudflareCameraTestProvider(),
         );
+      }
+      if (data.replacing) {
+        const result = await context.db.rpc("replace_broadcast_laptop", {
+          actor_id: context.referee.profileId, kind: data.matchKind, target_id: data.matchId,
+          target_device_key: body.deviceKey, finish_switch: true, disabled_input: data.inputId ?? null,
+        });
+        if (result.error) throw new Error(result.error.message);
+        return NextResponse.json({ ok: true });
       }
       const { data: released, error: releaseError } = await context.db.from("broadcast_device_credentials")
         .update({ reservation_active: false }).eq("device_key", body.deviceKey)

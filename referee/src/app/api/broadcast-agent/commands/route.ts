@@ -160,15 +160,16 @@ export async function POST(request: NextRequest) {
       command.action === "STOP_STREAM" &&
       command.status === "ACKNOWLEDGED";
     if (!repeatedSuccessfulStop) {
-      const { error: ackError } = await db
+      const { data: accepted, error: ackError } = await db
         .from("broadcast_commands")
         .update({
           status: ok ? "ACKNOWLEDGED" : "FAILED",
           completed_at: completedAt,
           error_message: errorMessage,
         })
-        .eq("id", command.id).eq("status", command.status);
+        .eq("id", command.id).eq("status", command.status).select("id").maybeSingle();
       if (ackError) throw ackError;
+      if (!accepted) return NextResponse.json({ ok: true, ignored: true });
     }
 
     const fixtureId = command.fixture_id ? String(command.fixture_id) : null;
@@ -200,6 +201,7 @@ export async function POST(request: NextRequest) {
       await db
         .from(broadcastTable)
         .update({ status: "ERROR", error_message: errorMessage })
+        .eq("status", command.action === "STOP_STREAM" ? "STOPPING" : "STARTING")
         .eq(broadcastIdColumn, matchId).eq("device_key", context.deviceKey);
     }
 

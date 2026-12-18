@@ -98,7 +98,8 @@ begin
     raise exception 'Staff access is unavailable.' using errcode='42501';
   end if;
   return jsonb_build_object('deviceKey',permission.device_key,'matchKind',permission.match_kind,'matchId',permission.match_id,
-    'ownerId',permission.owner_profile_id,'expiresAt',permission.expires_at,'legacy',false);
+    'ownerId',permission.owner_profile_id,'expiresAt',permission.expires_at,'legacy',false,
+    'startsAt',permission.starts_at,'endsAt',permission.ends_at);
 end;
 $$;
 
@@ -114,7 +115,9 @@ begin
   game_id_to_use:=(context->>'matchId')::uuid;
   select created_at into paired_at from public.broadcast_device_credentials where device_key=context->>'deviceKey';
   if recorded_started_at is null or recorded_started_at>now()+interval '2 minutes' or recorded_started_at<paired_at-interval '2 minutes'
-    or (context->>'legacy'='false' and (recorded_stopped_at is null or input_fingerprint is null))
+    or (context->>'legacy'='false' and (recorded_stopped_at is null or input_fingerprint is null
+      or recorded_started_at<(context->>'startsAt')::timestamptz-interval '2 hours'
+      or recorded_started_at>(context->>'endsAt')::timestamptz+interval '2 hours'))
     or (recorded_stopped_at is not null and (recorded_stopped_at<=recorded_started_at or recorded_stopped_at>now()+interval '2 minutes'
       or recorded_stopped_at>recorded_started_at+interval '6 hours'))
     or jsonb_typeof(gaps) is distinct from 'array' or jsonb_array_length(gaps)>500 or uncertainty_ms<0 then
@@ -127,10 +130,12 @@ begin
   -- They never reserve a pitch or change an existing replay.
   if kind='SOLO' then
     select status into game_status from public.open_queue_games where id=game_id_to_use;
-    insert into public.open_queue_broadcasts(game_id,needs_review) values(game_id_to_use,true) on conflict(game_id) do nothing;
+    insert into public.open_queue_broadcasts(game_id,needs_review) values(game_id_to_use,true) on conflict(game_id) do update set needs_review=true
+      where open_queue_broadcasts.status<>'REPLAY_READY' and open_queue_broadcasts.recovery_upload_id is null;
   else
     select status into game_status from public.fixtures where id=game_id_to_use;
-    insert into public.fixture_broadcasts(fixture_id,needs_review) values(game_id_to_use,true) on conflict(fixture_id) do nothing;
+    insert into public.fixture_broadcasts(fixture_id,needs_review) values(game_id_to_use,true) on conflict(fixture_id) do update set needs_review=true
+      where fixture_broadcasts.status<>'REPLAY_READY' and fixture_broadcasts.recovery_upload_id is null;
   end if;
   if game_status is null or game_status='CANCELLED' then raise exception 'The game is unavailable.'; end if;
 
@@ -222,13 +227,15 @@ begin
     select to_jsonb(b) into snapshot from public.open_queue_broadcasts b where game_id=attempt.match_id for update;
     select video_url,status into current_video,game_status from public.open_queue_games where id=attempt.match_id for update;
     select min(occurred_at) filter(where event_type='MATCH_STARTED'),max(occurred_at) filter(where event_type='MATCH_ENDED'),
-      jsonb_agg(jsonb_build_object('id',id,'minute',minute,'second',second) order by occurred_at) filter(where event_type='GOAL')
+      jsonb_agg(jsonb_build_object('id',id,'minute',minute,'second',second) order by occurred_at) filter(where event_type='GOAL'
+        and fieldrush_private.is_credited_replay_goal(attempt.match_kind,attempt.match_id,id))
       into kickoff,final_whistle,goals from public.open_queue_events where game_id=attempt.match_id;
   else
     select to_jsonb(b) into snapshot from public.fixture_broadcasts b where fixture_id=attempt.match_id for update;
     select video_url,status into current_video,game_status from public.fixtures where id=attempt.match_id for update;
     select min(created_at) filter(where event_type='MATCH_STARTED'),max(created_at) filter(where event_type='MATCH_ENDED'),
-      jsonb_agg(jsonb_build_object('id',id,'minute',minute,'second',second) order by created_at) filter(where event_type='GOAL')
+      jsonb_agg(jsonb_build_object('id',id,'minute',minute,'second',second) order by created_at) filter(where event_type='GOAL'
+        and fieldrush_private.is_credited_replay_goal(attempt.match_kind,attempt.match_id,id))
       into kickoff,final_whistle,goals from public.fixture_events where fixture_id=attempt.match_id;
   end if;
   if snapshot is null or game_status is null then raise exception 'This game is unavailable.'; end if;
@@ -348,7 +355,8 @@ begin
   elsif kind='CLAN' then select to_jsonb(b) into broadcast from public.fixture_broadcasts b where fixture_id=target_id for update;
   else raise exception 'Invalid match kind.'; end if;
   if broadcast is null or broadcast->>'stream_stopped_at' is null
-    or (broadcast->>'needs_review')::boolean is true
+    or (broadcast->>'needs_review')::boolean is true or (broadcast->>'checking_segments')::boolean is true
+    or exists(select 1 from public.broadcast_device_credentials where device_key=broadcast->>'device_key' and offline_started_at is not null)
     or broadcast->>'recovery_upload_id' is not null
     or exists(select 1 from public.broadcast_recording_recoveries r where r.provider_video_id=sync_broadcast_replay.video_id)
     or exists(select 1 from public.broadcast_recording_recoveries where match_kind=kind and match_id=target_id and status='ATTACHING')

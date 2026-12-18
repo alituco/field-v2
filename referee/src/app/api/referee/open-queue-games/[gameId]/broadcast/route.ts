@@ -13,7 +13,7 @@ import { assertCanManageOpenQueueGame } from "@/lib/fixture-access";
 import { isRefereeContext, requireReferee } from "@/lib/referee-session";
 
 type RouteContext = { params: Promise<{ gameId: string }> };
-type BroadcastAction = { action: "prepare" | "start" | "stop" };
+type BroadcastAction = { deviceKey?: string; attemptId?: string; action: "prepare" | "start" | "stop" };
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const refereeContext = await requireReferee(request);
@@ -78,6 +78,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         refereeContext.db,
         gameId,
         refereeContext.referee.profileId,
+        body.deviceKey ?? device.deviceKey,
       );
     } else if (body.action === "stop") {
       const device = await getBroadcastDevice(refereeContext.db, "SOLO", gameId);
@@ -91,6 +92,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         refereeContext.db,
         gameId,
         refereeContext.referee.profileId,
+        0, body.attemptId,
       );
     } else {
       return NextResponse.json({ error: "Unknown stream action." }, { status: 400 });

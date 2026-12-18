@@ -1596,7 +1596,7 @@ function BroadcastControl({
             authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ action: nextAction }),
+          body: JSON.stringify({ action: nextAction, deviceKey: state.device?.deviceKey, attemptId: state.broadcast?.attemptId }),
         },
       );
       const payload = (await response.json()) as BroadcastControlResponse & {
@@ -1626,13 +1626,14 @@ function BroadcastControl({
     !state.device.revokedAt &&
     !state.device.testCleanupPending &&
     !deviceBusy;
-  const streamActive = ["STARTING", "LIVE", "STOPPING"].includes(status);
+  const streamActive = ["STARTING", "LIVE", "STOPPING"].includes(status) ||
+    (status === "ERROR" && (deviceStreamingThisMatch || state.device?.reservationActive === true));
   const canStart = deviceReady &&
     (fixture.matchKind === "SOLO"
       ? state.streamReady ?? ["FULL", "LIVE"].includes(fixture.status)
       : ["SCHEDULED", "LIVE"].includes(fixture.status)) &&
     !streamActive &&
-    status !== "PROCESSING";
+    status !== "PROCESSING" && status !== "REPLAY_READY";
 
   if (isLoading) return <section className="panel broadcast-control"><LoadingSkeleton label="Loading broadcast status" layout="form" /></section>;
 
@@ -1641,7 +1642,7 @@ function BroadcastControl({
       <div className="broadcast-control-heading">
         <div>
           <div className="broadcast-eyebrow">Broadcast</div>
-          <h2 className="panel-title">{broadcastStatusLabel(status)}</h2>
+          <h2 className="panel-title">{state.broadcast?.needsReview && state.broadcast.streamStoppedAt ? "Recording needs review" : broadcastStatusLabel(status)}</h2>
         </div>
         <span className={`broadcast-status-dot ${status.toLowerCase()}`} />
       </div>

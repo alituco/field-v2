@@ -14,7 +14,7 @@ async function setup(page: Page, gameStatus = "FINAL") {
   const writes: Record<string, unknown>[] = [];
   await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({
     access_token: "mock-token", refresh_token: "mock-refresh", token_type: "bearer", expires_at: 4102444800,
-    user: { id: matchId, aud: "authenticated", app_metadata: { fieldrush_account_type: "staff" } },
+    user: { id: "00000000-0000-4000-8000-000000000001", aud: "authenticated", app_metadata: { fieldrush_account_type: "staff" } },
   })), "fieldrush-staff-" + project + "-auth-v1");
   await page.route("**/*.supabase.co/**", route => route.fulfill({ json: {} }));
   await page.route("https://preview.invalid/**", route => route.fulfill({ contentType: "text/html", body: "Video" }));

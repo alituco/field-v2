@@ -112,4 +112,3 @@ test('local-only capture cannot be promoted by a stale or undated start command'
   await client.execute({ ...command, id: 'new', createdAt: iso(0) });
   assert.equal(started, 1);
 });
-

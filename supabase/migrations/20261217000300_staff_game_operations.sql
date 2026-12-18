@@ -50,6 +50,10 @@ create table fieldrush_private.ops_messages (
 create index ops_inbox_recent on fieldrush_private.ops_messages(recipient,created_at desc);
 create index ops_sms_due on fieldrush_private.ops_messages(sms_next_at)
   where sms_status in ('QUEUED','SENDING','ACCEPTED');
+create index ops_messages_by_game on fieldrush_private.ops_messages(kind,target_id) where withdrawn_at is null;
+create index ops_incident_messages on fieldrush_private.ops_messages(incident_id) where withdrawn_at is null;
+create index ops_credentials_game on public.broadcast_device_credentials(match_kind,
+  (coalesce(open_queue_game_id,fixture_id)), created_at desc);
 
 do $$
 declare table_name text;
@@ -104,6 +108,8 @@ returns void language sql set search_path='' as $$
   from public.referee_profiles r
     left join fieldrush_private.ops_contacts c on c.staff_id=r.profile_id
   where ((audience_to_use='ADMIN' and r.role='admin') or (audience_to_use<>'ADMIN' and r.profile_id=recipient_id))
+    and not exists(select 1 from fieldrush_private.ops_messages m
+      where m.recipient=r.profile_id and m.event_key=event_to_use)
     and fieldrush_private.staff_identity_is_active(r.profile_id)
   on conflict(recipient,event_key) do nothing
 $$;
@@ -190,6 +196,10 @@ begin
   if (active_output or transferring) and (handover is not true or coalesce(length(reason_to_use),0)<3) then
     raise exception 'Confirm the handover with a reason to keep the current laptop connected.';
   end if;
+  if game.referee_id is not null and game.referee_id is distinct from new_ref
+    and (handover is not true or coalesce(length(reason_to_use),0)<3) then
+    raise exception 'Confirm the change and give a reason for replacing or removing this referee.';
+  end if;
   if length(reason_to_use)>300 then raise exception 'Keep the reason under 300 characters.'; end if;
 
   if game_kind='SOLO' then
@@ -246,9 +256,22 @@ declare
   game fieldrush_private.ops_games; id_of_change uuid:=gen_random_uuid();
   rescheduled boolean; game_kind text:=tg_argv[0];
 begin
+  if tg_op='DELETE' then
+    -- The empty-game admin operation removes the shift through a cascading FK.
+    -- Capture its recipient and venue before either row disappears.
+    select * into game from fieldrush_private.ops_games where kind=game_kind and target_id=old.id;
+    if not found then return old; end if;
+    update fieldrush_private.ops_messages set withdrawn_at=now()
+      where kind=game_kind and target_id=old.id and withdrawn_at is null;
+    if game.referee_id is not null and game.status not in ('FINAL','CANCELLED') then
+      insert into fieldrush_private.ops_history(id,kind,target_id,previous_ref,action)
+        values(id_of_change,game_kind,old.id,game.referee_id,'GAME_REMOVED');
+      perform fieldrush_private.ops_notify(game,game.referee_id,'FORMER',id_of_change::text,'Your game was removed');
+    end if;
+    return old;
+  end if;
   if game_kind='SOLO' then
-    rescheduled:=
-    (new.starts_at,new.ends_at,new.field_id) is distinct from (old.starts_at,old.ends_at,old.field_id);
+    rescheduled:=(new.starts_at,new.ends_at,new.field_id) is distinct from (old.starts_at,old.ends_at,old.field_id);
   else rescheduled:=(new.match_date,new.time_slot,new.venue) is distinct from (old.match_date,old.time_slot,old.venue); end if;
   if not rescheduled and old.status=new.status then return new; end if;
   if not rescheduled and new.status not in ('FINAL','CANCELLED','LIVE') then return new; end if;
@@ -275,6 +298,8 @@ begin
   return new;
 end $$;
 create trigger ops_game_changed after update of status,starts_at,ends_at,field_id on public.open_queue_games
+  for each row execute function fieldrush_private.ops_game_changed('SOLO');
+create trigger ops_game_removed before delete on public.open_queue_games
   for each row execute function fieldrush_private.ops_game_changed('SOLO');
 create trigger ops_game_changed after update of status,match_date,time_slot,venue on public.fixtures
   for each row execute function fieldrush_private.ops_game_changed('CLAN');
@@ -404,13 +429,16 @@ end $$;
 
 
 -- Capture offline intent even if the laptop reconnects and closes before the next scan.
-alter table public.broadcast_device_credentials add column offline_started_at timestamptz;
 create function fieldrush_private.ops_observe_recording()
 returns trigger language plpgsql security definer set search_path='' as $$
 begin
   if new.metadata->>'offlineRecording'='true' then
     update public.broadcast_device_credentials set offline_started_at=now()
-      where device_key=new.device_key and offline_started_at is null;
+      where device_key=new.device_key and offline_started_at is null and revoked_at is null;
+    if found then
+      update public.open_queue_broadcasts set needs_review=true where device_key=new.device_key and status in ('STARTING','LIVE','STOPPING');
+      update public.fixture_broadcasts set needs_review=true where device_key=new.device_key and status in ('STARTING','LIVE','STOPPING');
+    end if;
   end if;
   return new;
 end $$;
@@ -432,7 +460,9 @@ create view fieldrush_private.ops_live as
         and (cred.revoked_at is null or cred.replacement_pending or cred.reservation_active or cred.device_key=g.device_key)
       order by cred.revoked_at nulls first,cred.created_at desc limit 1
     ) c on true left join public.broadcast_devices d on d.device_key=c.device_key
-  where g.status='LIVE' or g.stream_status in ('LIVE','STARTING','STOPPING') or c.replacement_pending or
+  where g.status='LIVE' or c.replacement_pending or c.reservation_active or
+    (g.stream_status in ('LIVE','STARTING','STOPPING') and
+      (g.status not in ('FINAL','CANCELLED') or g.ends_at>now()-interval '24 hours')) or
     (g.needs_review and g.status<>'CANCELLED') or
     (g.status<>'CANCELLED' and g.starts_at<now()+interval '24 hours' and
       g.ends_at>now()-case when g.status='FINAL' then interval '24 hours' else interval '3 hours' end);
@@ -449,13 +479,13 @@ begin
   select * into issue from fieldrush_private.ops_incidents where kind=game.kind and target_id=game.target_id
     and code=problem and resolved_at is null for update;
   if issue.opened_at+delay_for>now() then return; end if;
-  if issue.notified_at is null then
-    update fieldrush_private.ops_incidents set notified_at=now() where id=issue.id;
-    perform fieldrush_private.ops_notify(game,null,'ADMIN',issue.id::text,summary,issue.id);
-  end if;
   if urgent_alert and game.referee_id is not null and issue.ack_at is null then
     -- A handover during an unresolved incident must notify the replacement referee once.
     perform fieldrush_private.ops_notify(game,game.referee_id,'SHIFT',issue.id::text,summary,issue.id);
+  end if;
+  if issue.notified_at is null then
+    update fieldrush_private.ops_incidents set notified_at=now() where id=issue.id;
+    perform fieldrush_private.ops_notify(game,null,'ADMIN',issue.id::text,summary,issue.id);
   end if;
   if urgent_alert and issue.ack_at is null and issue.escalated_at is null
     and issue.notified_at<=now()-interval '5 minutes' then
@@ -474,6 +504,7 @@ begin
   if not pg_try_advisory_xact_lock(hashtextextended('fieldrush-ops-scanner',0)) then return; end if;
   for live in select * from fieldrush_private.ops_live loop
     select * into game from fieldrush_private.ops_games where kind=live.kind and target_id=live.target_id;
+    if not found or (game.revision,game.status) is distinct from (live.revision,live.status) then continue; end if;
     problems:='{}';
     if live.status in ('FULL','SCHEDULED','OPEN') and live.starts_at>now() then
       if live.referee_id is null or not fieldrush_private.staff_identity_is_active(live.referee_id) then
@@ -511,7 +542,7 @@ begin
       perform fieldrush_private.ops_issue(game,'STOP','Output may still be running',true,interval '2 minutes');
       problems:=array_append(problems,'STOP');
     elsif active_output and not offline_only then
-      if not fresh and coalesce(live.last_seen_at,live.stream_requested_at,live.stream_started_at)<=now()-interval '60 seconds' then
+      if not fresh and greatest(live.last_seen_at,live.stream_requested_at,live.stream_started_at)<=now()-interval '60 seconds' then
         perform fieldrush_private.ops_issue(game,'SILENCE','Laptop stopped reporting');
         problems:=array_append(problems,'SILENCE');
       elsif fresh and (not live.obs_streaming or live.metadata->>'reconnecting'='true' or live.stream_status='ERROR') then
@@ -706,4 +737,3 @@ grant execute on function public.ops_assign(uuid,text,uuid,uuid,text,uuid,text,b
 select cron.schedule('fieldrush-ops-monitor','15 seconds','select fieldrush_private.ops_scan();');
 select cron.schedule('fieldrush-ops-sms','* * * * *','select fieldrush_private.ops_dispatch();');
 notify pgrst,'reload schema';
-

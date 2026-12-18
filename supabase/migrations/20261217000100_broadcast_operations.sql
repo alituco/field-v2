@@ -1,11 +1,14 @@
 -- Broadcast controls stay independent of the match clock. A saved field represents one pitch.
 alter table public.open_queue_broadcasts
   add column attempt_id uuid not null default gen_random_uuid(),
+  add column checking_segments boolean not null default false,
   add column needs_review boolean not null default false;
 alter table public.fixture_broadcasts
   add column attempt_id uuid not null default gen_random_uuid(),
+  add column checking_segments boolean not null default false,
   add column needs_review boolean not null default false;
 alter table public.broadcast_device_credentials add column replacement_pending boolean not null default false,
+  add column offline_started_at timestamptz,
   add column activating_until timestamptz;
 
 create table public.broadcast_attempt_history (
@@ -59,6 +62,21 @@ begin
   anchor:='where revoked_at is null';
   if position(anchor in d)=0 then raise exception 'Unexpected redemption guard'; end if;
   execute replace(d,anchor,'where (revoked_at is null or reservation_active or replacement_pending)');
+  d:=pg_get_functiondef('public.begin_broadcast_device_revocation(uuid,text)'::regprocedure);
+  anchor:='update public.broadcast_device_credentials set revoked_at=';
+  if position(anchor in d)=0 then raise exception 'Unexpected cleanup guard'; end if;
+  execute replace(d,anchor,$b$
+    if device.replacement_pending or (
+      (device.match_kind='SOLO' and exists(select 1 from public.open_queue_games where id=device.open_queue_game_id and status not in ('FINAL','CANCELLED'))
+        and exists(select 1 from public.open_queue_broadcasts where device_key=target_device_key and status in ('LIVE','STARTING','ERROR')))
+      or (device.match_kind='CLAN' and exists(select 1 from public.fixtures where id=device.fixture_id and status not in ('FINAL','CANCELLED'))
+        and exists(select 1 from public.fixture_broadcasts where device_key=target_device_key and status in ('LIVE','STARTING','ERROR')))
+    ) then
+      return public.replace_broadcast_laptop(actor_id,device.match_kind,coalesce(device.fixture_id,device.open_queue_game_id),target_device_key)
+        ||jsonb_build_object('replacing',true,'matchKind',device.match_kind,'matchId',coalesce(device.fixture_id,device.open_queue_game_id));
+    end if;
+    if device.activating_until>now() then raise exception 'Stream activation is finishing. Retry in 35 seconds.'; end if;
+    update public.broadcast_device_credentials set revoked_at=$b$);
 end $migration$;
 
 -- The signed QR contains a one-way credential digest. The browser never gets the laptop token.
@@ -104,11 +122,12 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare c public.broadcast_device_credentials%rowtype; b jsonb; input_id text; target_table text; target_col text;
 begin
   perform pg_advisory_xact_lock(hashtextextended('fieldrush-broadcast-pairing',0));
-  perform public.broadcast_match_context(actor_id,kind,target_id,finish_switch);
+  perform public.broadcast_match_context(actor_id,kind,target_id,true);
   select * into c from public.broadcast_device_credentials where device_key=target_device_key
     and match_kind=kind and coalesce(fixture_id,open_queue_game_id)=target_id for update;
   if not found or (c.revoked_at is not null and not c.replacement_pending and not c.reservation_active and c.test_input_id is null) then
     raise exception 'The paired laptop changed. Refresh the match.'; end if;
+  if not c.replacement_pending then perform public.broadcast_match_context(actor_id,kind,target_id,false); end if;
   if c.activating_until>now() then raise exception 'Stream activation is finishing. Try again in 35 seconds.'; end if;
   if kind='SOLO' then target_table:='open_queue_broadcasts'; target_col:='game_id';
   else target_table:='fixture_broadcasts'; target_col:='fixture_id'; end if;
@@ -133,8 +152,8 @@ begin
     c.pitch_key,input_id,b->>'active_video_id',(b->>'stream_started_at')::timestamptz,'Laptop replaced');
   if b is not null then
     execute format($reset$update public.%I set
-      needs_review=needs_review or stream_started_at is not null or active_video_id is not null or live_input_id is not null,
-      attempt_id=gen_random_uuid(),device_key=null,live_input_id=null,active_video_id=null,status='READY',
+      needs_review=needs_review or stream_started_at is not null or active_video_id is not null,
+      attempt_id=gen_random_uuid(),checking_segments=false,device_key=null,live_input_id=null,active_video_id=null,status='READY',
       hls_url=null,replay_hls_url=null,stream_requested_at=null,stream_started_at=null,stream_stopped_at=null,
       recording_ready_at=null,error_message=null where %I=$1 and device_key=$2 and recovery_upload_id is null
       and status not in ('PROCESSING','REPLAY_READY')$reset$,target_table,target_col)
@@ -154,7 +173,23 @@ revoke all on function public.confirm_broadcast_link(uuid,text,uuid,text,text,te
 grant execute on function public.confirm_broadcast_link(uuid,text,uuid,text,text,text,timestamptz),
   public.lease_broadcast_input(text,uuid,uuid),public.replace_broadcast_laptop(uuid,text,uuid,text,boolean,text)
   to service_role;
-notify pgrst,'reload schema';
+-- The phone confirms the laptop it saw. Roll the entire reservation back if a
+-- replacement overtook this request, even when the match and referee are identical.
+create function public.reserve_paired_broadcast(actor_id uuid,kind text,target_id uuid,expected_key text)
+returns text language plpgsql security definer set search_path='' as $$
+declare actual_key text;
+begin
+  actual_key:=public.reserve_broadcast_start(actor_id,kind,target_id);
+  if expected_key is distinct from actual_key then raise exception 'The paired laptop changed. Refresh the match.'; end if;
+  if exists(select 1 from public.broadcast_device_credentials where device_key=actual_key and offline_started_at is not null) then
+    if kind='SOLO' then update public.open_queue_broadcasts set needs_review=true where game_id=target_id;
+    else update public.fixture_broadcasts set needs_review=true where fixture_id=target_id; end if;
+  end if;
+  return actual_key;
+end;
+$$;
+revoke all on function public.reserve_paired_broadcast(uuid,text,uuid,text) from public,anon,authenticated;
+grant execute on function public.reserve_paired_broadcast(uuid,text,uuid,text) to service_role;
 
 create function public.queue_broadcast_stop(actor_id uuid,kind text,target_id uuid,expected_attempt uuid,delay_seconds integer)
 returns void language plpgsql security definer set search_path='' as $$
