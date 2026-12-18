@@ -1,4 +1,8 @@
-import { type ReplayClient, syncFinishedRecording } from "./replay.ts";
+import {
+  privateUploadUpdate,
+  type ReplayClient,
+  syncFinishedRecording,
+} from "./replay.ts";
 
 function assert(ok: unknown, message = "Replay assertion failed."): asserts ok {
   if (!ok) throw new Error(message);
@@ -82,4 +86,34 @@ Deno.test("clan recordings and absent timestamps retain exact null guards", asyn
     },
   };
   assert(await syncFinishedRecording(client, input) === "updated");
+});
+
+Deno.test("private callback queues review and never auto-publishes a local upload", () => {
+  const ready = {
+    status: { state: "ready" },
+    duration: 14000,
+    readyToStream: true,
+    requireSignedURLs: true,
+  };
+  const result = privateUploadUpdate("UPLOADING", ready);
+  assert(result?.status === "PENDING_REVIEW" && result.upload_url === null);
+  assert(privateUploadUpdate("UPLOADING", { ...ready, duration: 0 }) === null);
+  assert(
+    privateUploadUpdate("UPLOADING", { ...ready, requireSignedURLs: false }) ===
+      null,
+  );
+  for (
+    const status of [
+      "ATTACHING",
+      "ATTACHED",
+      "REJECTED",
+      "REUPLOAD_REQUESTED",
+      "PENDING_REVIEW",
+    ]
+  ) {
+    assert(privateUploadUpdate(status, ready) === null);
+    assert(
+      privateUploadUpdate(status, { status: { state: "error" } }) === null,
+    );
+  }
 });

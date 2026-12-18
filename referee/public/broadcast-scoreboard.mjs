@@ -97,6 +97,7 @@ export function startScoreboard(root, { fetcher = fetch, now = Date.now } = {}) 
   const token = new URLSearchParams(location.hash.replace(/^#/, "")).get("token") || "";
   let payload = null;
   let offset = 0;
+  let lastUpdate = 0;
   let loading = false;
   let active = true;
   const acceptGoal = createGoalWatermark();
@@ -106,6 +107,10 @@ export function startScoreboard(root, { fetcher = fetch, now = Date.now } = {}) 
   };
   const render = () => {
     if (!payload || !active) return;
+    if (now() - lastUpdate > 15_000) {
+      root.classList.remove("ready");
+      return;
+    }
     const state = deriveScoreboard(payload, now() + offset);
     for (const name of ["homeLabel", "awayLabel", "homeScore", "awayScore", "clockText", "statusText"]) text(name, state[name]);
     root.dataset.variant = state.variant;
@@ -129,6 +134,7 @@ export function startScoreboard(root, { fetcher = fetch, now = Date.now } = {}) 
       if (!active || !next || next.fixtureId !== root.dataset.matchId || !next.clock || !next.home || !next.away) return;
       const serverAt = instant(next.serverTime);
       if (Number.isFinite(serverAt)) offset = serverAt - (requestAt + now()) / 2;
+      lastUpdate = now();
       payload = acceptGoal(next, now() + offset);
       render();
     } catch { /* Keep the last real score visible through a brief network drop. */ }

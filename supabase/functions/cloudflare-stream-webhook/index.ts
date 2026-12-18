@@ -1,10 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.86.0";
-import { syncFinishedRecording } from "./replay.ts";
+import { privateUploadUpdate, syncFinishedRecording } from "./replay.ts";
 
 type CloudflareVideoPayload = {
   uid?: unknown;
+  liveInput?: unknown;
   created?: unknown;
   readyToStream?: unknown;
+  requireSignedURLs?: unknown;
+  duration?: unknown;
   status?: {
     state?: unknown;
     errorReasonText?: unknown;
@@ -13,6 +16,7 @@ type CloudflareVideoPayload = {
     hls?: unknown;
   };
   meta?: {
+    attempt?: unknown;
     fixture_id?: unknown;
     open_queue_game_id?: unknown;
   };
@@ -23,6 +27,7 @@ type MatchedBroadcast = {
   id: string;
   streamRequestedAt: string | null;
   liveInputId: string | null;
+  attemptId: string | null;
 };
 
 Deno.serve(async (request) => {
@@ -64,9 +69,29 @@ Deno.serve(async (request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
+  // Route every known local upload away from normal live-input publication,
+  // even after approval. Late errors must leave the approved replay intact.
+  const upload = await admin.from("broadcast_recording_recoveries")
+    .select("id,status").eq("provider_video_id", videoId).maybeSingle();
+  if (upload.error) {
+    return json({ error: "Could not check recording ownership." }, 500);
+  }
+  if (upload.data) {
+    const changes = privateUploadUpdate(upload.data.status, payload);
+    if (changes) {
+      const saved = await admin.from("broadcast_recording_recoveries")
+        .update(changes).eq("id", upload.data.id)
+        .eq("provider_video_id", videoId).eq("status", "UPLOADING");
+      if (saved.error) {
+        return json({ error: "Could not save recording status." }, 500);
+      }
+    }
+    return json({ received: true, ignored: !changes });
+  }
+
   const fixtureByVideo = await admin
     .from("fixture_broadcasts")
-    .select("fixture_id,stream_requested_at,live_input_id")
+    .select("fixture_id,stream_requested_at,live_input_id,attempt_id")
     .eq("active_video_id", videoId)
     .limit(1)
     .maybeSingle();
@@ -80,12 +105,13 @@ Deno.serve(async (request) => {
       id: String(fixtureByVideo.data.fixture_id),
       streamRequestedAt: stringValue(fixtureByVideo.data.stream_requested_at),
       liveInputId: stringValue(fixtureByVideo.data.live_input_id),
+      attemptId: stringValue(fixtureByVideo.data.attempt_id),
     }
     : null;
   if (!broadcast) {
     const soloByVideo = await admin
       .from("open_queue_broadcasts")
-      .select("game_id,stream_requested_at,live_input_id")
+      .select("game_id,stream_requested_at,live_input_id,attempt_id")
       .eq("active_video_id", videoId)
       .limit(1)
       .maybeSingle();
@@ -98,14 +124,18 @@ Deno.serve(async (request) => {
         id: String(soloByVideo.data.game_id),
         streamRequestedAt: stringValue(soloByVideo.data.stream_requested_at),
         liveInputId: stringValue(soloByVideo.data.live_input_id),
+        attemptId: stringValue(soloByVideo.data.attempt_id),
       };
     }
   }
 
-  if (!broadcast && metadataFixtureId && isUuid(metadataFixtureId)) {
+  if (
+    !broadcast && metadataFixtureId && isUuid(metadataFixtureId) &&
+    isUuid(stringValue(payload.meta?.attempt) ?? "")
+  ) {
     const byFixture = await admin
       .from("fixture_broadcasts")
-      .select("fixture_id,stream_requested_at,live_input_id")
+      .select("fixture_id,stream_requested_at,live_input_id,attempt_id")
       .eq("fixture_id", metadataFixtureId)
       .maybeSingle();
     if (byFixture.error) {
@@ -117,6 +147,7 @@ Deno.serve(async (request) => {
         id: String(byFixture.data.fixture_id),
         streamRequestedAt: stringValue(byFixture.data.stream_requested_at),
         liveInputId: stringValue(byFixture.data.live_input_id),
+        attemptId: stringValue(byFixture.data.attempt_id),
       };
     }
   }
@@ -124,11 +155,12 @@ Deno.serve(async (request) => {
   if (
     !broadcast &&
     metadataOpenQueueGameId &&
+    isUuid(stringValue(payload.meta?.attempt) ?? "") &&
     isUuid(metadataOpenQueueGameId)
   ) {
     const byGame = await admin
       .from("open_queue_broadcasts")
-      .select("game_id,stream_requested_at,live_input_id")
+      .select("game_id,stream_requested_at,live_input_id,attempt_id")
       .eq("game_id", metadataOpenQueueGameId)
       .maybeSingle();
     if (byGame.error) {
@@ -140,6 +172,7 @@ Deno.serve(async (request) => {
         id: String(byGame.data.game_id),
         streamRequestedAt: stringValue(byGame.data.stream_requested_at),
         liveInputId: stringValue(byGame.data.live_input_id),
+        attemptId: stringValue(byGame.data.attempt_id),
       };
     }
   }
@@ -148,6 +181,15 @@ Deno.serve(async (request) => {
     return json({ received: true, ignored: true });
   }
 
+  if (
+    !broadcast.liveInputId || !broadcast.streamRequestedAt ||
+    (stringValue(payload.liveInput) &&
+      stringValue(payload.liveInput) !== broadcast.liveInputId) ||
+    (stringValue(payload.meta?.attempt) &&
+      stringValue(payload.meta?.attempt) !== broadcast.attemptId)
+  ) {
+    return json({ received: true, ignored: true, reason: "retired input" });
+  }
   const matchId = broadcast.id;
   const broadcastTable = broadcast.kind === "SOLO"
     ? "open_queue_broadcasts"
@@ -176,7 +218,12 @@ Deno.serve(async (request) => {
         error_message: errorMessage,
       })
       .eq(broadcastIdColumn, matchId)
+      .eq("attempt_id", broadcast.attemptId)
       .is("recovery_upload_id", null)
+      .eq("checking_segments", false).eq("needs_review", false).neq(
+        "status",
+        "REPLAY_READY",
+      )
       .or(`active_video_id.is.null,active_video_id.eq.${videoId}`);
     errorUpdate = broadcast.streamRequestedAt
       ? errorUpdate.eq("stream_requested_at", broadcast.streamRequestedAt)

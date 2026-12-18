@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
-const CAMERA_KINDS = ["macos-avcapture", "av_capture_input"];
-const MICROPHONE_KIND = "coreaudio_input_capture";
+const MAC_INPUTS = { cameras: ["macos-avcapture", "av_capture_input"], microphone: "coreaudio_input_capture", device: "device" };
+const WINDOWS_INPUTS = { cameras: ["dshow_input"], microphone: "wasapi_input_capture", device: "video_device_id" };
 const PROFILE_SETTINGS = [
   ["Output", "Mode", "Simple"],
   ["Output", "Reconnect", "true"],
@@ -65,13 +65,15 @@ function deviceOptions(response, inputKind) {
 /** All mutations are serialized. Inject an OBS client for offline contract tests. */
 export class ObsController {
   constructor({ obs = null, workspaceId, savedState = {}, saveState = async () => {},
-    allowedOverlayOrigins = [], callTimeoutMs = 15_000,
-    getProcessIdentity = async () => null,
+    platform = process.platform, allowedOverlayOrigins = [], callTimeoutMs = 15_000,
+    getProcessIdentity = async () => null, recordingStat = null,
     wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
     if (typeof workspaceId !== "string" || !/^[a-zA-Z0-9-]{8,64}$/.test(workspaceId)) {
       throw new Error("A persistent, unique broadcaster workspace ID is required.");
     }
     this.obs = obs;
+    this.inputs = platform === "win32" ? WINDOWS_INPUTS : MAC_INPUTS;
+    this.paths = platform === "win32" ? path.win32 : path.posix;
     this.workspaceId = workspaceId;
     this.names = {
       profile: `Fieldrush ${workspaceId}`, collection: `Fieldrush ${workspaceId}`,
@@ -95,6 +97,7 @@ export class ObsController {
     this.callTimeoutMs = callTimeoutMs;
     this.recordingEvents = new Map();
     this.getProcessIdentity = getProcessIdentity;
+    this.recordingStat = recordingStat;
     this.connectedProcessIdentity = null;
   }
 
@@ -137,6 +140,30 @@ export class ObsController {
       this.connected = false;
       await this._bounded(this.obs.disconnect(), Math.min(this.callTimeoutMs, 1000)).catch(() => {});
       throw new Error("Could not connect to OBS. Open OBS, enable its WebSocket server and authentication, then check the password.");
+    }
+  }
+
+  async verifyInstallation() {
+    const { obsVersion, availableRequests } = await this._call("GetVersion");
+    const required = ["GetRecordDirectory", "SetRecordDirectory", "GetInputKindList", "GetSourceScreenshot"];
+    if (!(parseInt(obsVersion, 10) >= 30) || required.some(name => !availableRequests?.includes(name))) {
+      throw new Error("Update OBS Studio to a version with recording folder and camera controls, then reconnect.");
+    }
+    return obsVersion;
+  }
+
+  _sameDirectory(a, b) {
+    if (!a || !b) return false;
+    return this.paths === path.win32
+      ? this.paths.resolve(a).toLowerCase() === this.paths.resolve(b).toLowerCase()
+      : a === b;
+  }
+
+  async confirmFolder(folder) {
+    await this._assertWorkspace();
+    const { recordDirectory } = await this._call("GetRecordDirectory");
+    if (!this._sameDirectory(folder, recordDirectory) || !this._sameDirectory(folder, this.state.recordingDirectory)) {
+      throw new Error("The recording folder in OBS changed. Save the camera setup again.");
     }
   }
 
@@ -186,7 +213,7 @@ export class ObsController {
 
   async _processIdentity() {
     try {
-      const identity = await this._bounded(Promise.resolve().then(() => this.getProcessIdentity()), Math.min(this.callTimeoutMs, 1000));
+      const identity = await this._bounded(Promise.resolve().then(() => this.getProcessIdentity()), Math.min(this.callTimeoutMs, this.inputs === WINDOWS_INPUTS ? 5000 : 1000));
       return typeof identity === "string" && identity.length > 0 && identity.length <= 1024 ? identity : null;
     } catch { return null; }
   }
@@ -197,7 +224,7 @@ export class ObsController {
       throw new Error("OBS restarted after connecting. Reconnect before starting a session.");
     }
     return { outputSessionId: randomUUID(), outputProcessIdentity: processIdentity,
-      recordingStoppedEvent: null, recordingStartedAt: null };
+      recordingStoppedEvent: null, recordingStartedAt: null, gapStart: null, connectionGaps: [] };
   }
 
   async _releaseAfterVerifiedRestart() {
@@ -232,7 +259,7 @@ export class ObsController {
         unresolved = [...unresolved.filter(item => item.sessionId !== owner.sessionId), recovery].slice(-100);
       }
     }
-    await this._persist({ target: null, testStream: null, localTest: false,
+    await this._persist({ target: null, testStream: null, localTest: false, recordOnly: false, fromOffline: false, deviceKey: null,
       recordingOwned: false, streamingOwned: false, recordIntent: null, streamIntent: null,
       outputSessionId: null, outputProcessIdentity: null, serviceDigest: null,
       recordingStartedAt: null, recordingStoppedEvent: null, unresolvedRecordings: unresolved });
@@ -259,10 +286,10 @@ export class ObsController {
     if (!this._sameOwner(owner)) throw new Error("This OBS operation belongs to a different Fieldrush session.");
     await this._assertWorkspace();
     const { recordDirectory } = await this._call("GetRecordDirectory");
-    if (recordDirectory !== owner.recordingDirectory) {
+    if (!this._sameDirectory(recordDirectory, owner.recordingDirectory)) {
       throw new Error("OBS is using a different recording folder. Check OBS before continuing.");
     }
-    if (owner.kind !== "local-test") {
+    if (owner.kind !== "local-test" && !(this.state.recordOnly && owner.digest === null)) {
       const { streamServiceSettings } = await this._call("GetStreamServiceSettings");
       if (serviceDigest(streamServiceSettings.server, streamServiceSettings.key) !== owner.digest) {
         throw new Error(output === "stream" && owner.kind === "private-test"
@@ -293,8 +320,8 @@ export class ObsController {
     let owner;
     try { owner = this._outputOwner(); } catch { return; }
     if (!this._isOutputOwned("record") && !this.state.recordIntent) return;
-    if (typeof event.outputPath !== "string" || !path.isAbsolute(event.outputPath) ||
-        path.dirname(event.outputPath) !== owner.recordingDirectory) return;
+    if (typeof event.outputPath !== "string" || !this.paths.isAbsolute(event.outputPath) ||
+        !this._sameDirectory(this.paths.dirname(event.outputPath), owner.recordingDirectory)) return;
     const evidence = { owner, outputPath: event.outputPath, stoppedAt: new Date().toISOString() };
     this.recordingEvents.set(owner.sessionId, evidence);
     this._exclusive(async () => {
@@ -363,6 +390,12 @@ export class ObsController {
       throw new Error("An earlier OBS operation has not been confirmed. Check OBS and reconnect before retrying; no second start was sent.");
     }
     await this._assertOutputDestination(owner, output);
+    if (output === "record") {
+      const game = owner.target?.fixtureId || owner.target?.openQueueGameId;
+      const label = game ? String(game).replace(/[^a-zA-Z0-9-]/g, "").slice(0, 36) : "practice";
+      await this._call("SetProfileParameter", { parameterCategory: "Output", parameterName: "FilenameFormatting",
+        parameterValue: "Fieldrush " + label + " " + owner.sessionId + " %CCYY-%MM-%DD %hh-%mm-%ss" });
+    }
     const intent = { action: "start", owner, requestedAt: new Date().toISOString() };
     await this._persist({ [`${output}Intent`]: intent });
     let error;
@@ -378,16 +411,41 @@ export class ObsController {
     return started;
   }
 
+  // Persist only transitions. A process restart while disconnected retains the
+  // beginning of the gap, and a stop always closes it in the file manifest.
+  noteCoverage(status, networkAvailable) {
+    const sessionId = this.state.outputSessionId;
+    return this._exclusive(async () => {
+      const { recordingStartedAt, target, gapStart } = this.state;
+      if (!target || !recordingStartedAt || this.state.outputSessionId !== sessionId) return;
+      const lost = !networkAvailable || !status.connected || !status.streaming || status.reconnecting;
+      const now = new Date().toISOString();
+      if (lost && !gapStart) await this._persist({ gapStart: this.state.recordOnly ? recordingStartedAt : now });
+      else if (!lost && gapStart) await this._persist({ connectionGaps: this._closeGap(now), gapStart: null });
+    });
+  }
+
+  _closeGap(end) {
+    const gaps = this.state.connectionGaps ?? [];
+    const start = this.state.gapStart || (this.state.recordOnly ? this.state.recordingStartedAt : null);
+    if (!start || start >= end) return gaps;
+    if (gaps.length >= 500) return [...gaps.slice(0, 499), { start: gaps[499].start, end }];
+    return [...gaps, { start, end }];
+  }
+
   async _finishRecording(owner, outputPath, stoppedAt = new Date().toISOString()) {
     if (!this._sameOwner(owner)) throw new Error("The recording belongs to a different Fieldrush session.");
     const event = this.recordingEvents.get(owner.sessionId) ?? this.state.recordingStoppedEvent;
     outputPath ||= event?.owner?.sessionId === owner.sessionId ? event.outputPath : null;
-    if (typeof outputPath !== "string" || !path.isAbsolute(outputPath) || path.dirname(outputPath) !== owner.recordingDirectory) {
+    if (typeof outputPath !== "string" || !this.paths.isAbsolute(outputPath) || !this._sameDirectory(this.paths.dirname(outputPath), owner.recordingDirectory)) {
       throw new Error("OBS stopped recording but did not confirm the saved file. Keep this session open and recover the recording from OBS before continuing.");
     }
     const manifest = owner.kind === "match" && this.state.recordingStartedAt ? {
       path: outputPath, recordingStartedAt: this.state.recordingStartedAt,
       stoppedAt: event?.stoppedAt ?? stoppedAt, ...owner.target,
+      sessionId: owner.sessionId, deviceKey: this.state.deviceKey,
+      fromOffline: Boolean(this.state.fromOffline), connectionGaps: this._closeGap(event?.stoppedAt ?? stoppedAt),
+      ...(this.recordingStat ? await this.recordingStat(outputPath).catch(() => ({ unverifiedFile: true })) : {}),
     } : null;
     await this._setOutputOwned("record", false, {
       recordIntent: null, recordingStartedAt: null, lastRecordingPath: outputPath,
@@ -498,12 +556,12 @@ export class ObsController {
       await this._call("CreateScene", { sceneName: this.names.scene });
     }
     const { inputKinds } = await this._call("GetInputKindList", { unversioned: true });
-    const cameraKind = CAMERA_KINDS.find((kind) => inputKinds.includes(kind));
-    if (!cameraKind || !inputKinds.includes(MICROPHONE_KIND) || !inputKinds.includes("browser_source")) {
-      throw new Error("Install the current macOS version of OBS with camera, microphone and browser sources.");
+    const cameraKind = this.inputs.cameras.find((kind) => inputKinds.includes(kind));
+    if (!cameraKind || !inputKinds.includes(this.inputs.microphone) || !inputKinds.includes("browser_source")) {
+      throw new Error("Install the current version of OBS with camera, microphone and browser sources.");
     }
-    await this._ensureInput(this.names.camera, cameraKind, { device: "", enable_audio: false });
-    await this._ensureInput(this.names.microphone, MICROPHONE_KIND, { device_id: "disabled" });
+    await this._ensureInput(this.names.camera, cameraKind, this.inputs === WINDOWS_INPUTS ? { video_device_id: "", audio_output_mode: 0 } : { device: "", enable_audio: false });
+    await this._ensureInput(this.names.microphone, this.inputs.microphone, { device_id: "disabled" });
     await this._ensureInput(this.names.overlay, "browser_source", {
       url: "about:blank", width: 1920, height: 1080, reroute_audio: false,
     });
@@ -535,20 +593,21 @@ export class ObsController {
   async _listDevices() {
     await this._assertWorkspace();
     const cameras = await this._call("GetInputPropertiesListPropertyItems", {
-      inputName: this.names.camera, propertyName: "device",
+      inputName: this.names.camera, propertyName: this.inputs.device,
     });
     const microphones = await this._call("GetInputPropertiesListPropertyItems", {
       inputName: this.names.microphone, propertyName: "device_id",
     });
     return {
       cameras: deviceOptions(cameras, this.state.cameraKind),
-      microphones: deviceOptions(microphones, MICROPHONE_KIND),
+      microphones: deviceOptions(microphones, this.inputs.microphone),
     };
   }
 
-  configure({ cameraId, microphoneId = null, recordingDirectory }) {
+  configure({ cameraId, microphoneId = null, recordingDirectory, quality = "1080p" }) {
     return this._exclusive(async () => {
-      if (typeof recordingDirectory !== "string" || !path.isAbsolute(recordingDirectory) ||
+      if (!["1080p", "720p"].includes(quality)) throw new Error("Choose 1080p or 720p.");
+      if (typeof recordingDirectory !== "string" || !this.paths.isAbsolute(recordingDirectory) ||
           /[\x00-\x1f]/.test(recordingDirectory)) {
         throw new Error("Choose an absolute folder for the local backup recording.");
       }
@@ -563,7 +622,8 @@ export class ObsController {
       }
       await this._persist({ configured: false });
       for (const [parameterCategory, parameterName, parameterValue] of PROFILE_SETTINGS) {
-        await this._call("SetProfileParameter", { parameterCategory, parameterName, parameterValue });
+        await this._call("SetProfileParameter", { parameterCategory, parameterName,
+          parameterValue: quality === "720p" && parameterName === "VBitrate" ? "3000" : parameterValue });
       }
       await this._call("SetRecordDirectory", { recordDirectory: recordingDirectory });
       // SetProfileParameter writes config only. Switching reloads the output encoders.
@@ -580,7 +640,7 @@ export class ObsController {
         } else await this._call("SetCurrentProfile", { profileName: reloadProfile });
       } else await this._call("SetCurrentProfile", { profileName: reloadProfile });
       await this._call("SetCurrentProfile", { profileName: this.names.profile });
-      await this._call("SetVideoSettings", VIDEO_SETTINGS);
+      await this._call("SetVideoSettings", quality === "720p" ? { ...VIDEO_SETTINGS, outputWidth: 1280, outputHeight: 720 } : VIDEO_SETTINGS);
       await this._applyDevices(cameraId, microphoneId);
       await this._silenceUnselectedAudio(microphoneId !== null);
       await this._call("SetInputAudioTracks", {
@@ -589,7 +649,7 @@ export class ObsController {
       });
       await this._call("SetInputAudioMonitorType", { inputName: this.names.microphone, monitorType: "OBS_MONITORING_TYPE_NONE" });
       await this._configureScene();
-      await this._persist({ cameraId, microphoneId, recordingDirectory, configured: true });
+      await this._persist({ cameraId, microphoneId, recordingDirectory, quality, configured: true });
       return this.status();
     });
   }
@@ -606,7 +666,9 @@ export class ObsController {
   async _applyDevices(cameraId = this.state.cameraId, microphoneId = this.state.microphoneId) {
     await this._call("SetInputSettings", {
       inputName: this.names.camera,
-      inputSettings: { device: cameraId, use_preset: true, preset: "AVCaptureSessionPresetHigh", enable_audio: false },
+      inputSettings: this.inputs === WINDOWS_INPUTS
+        ? { video_device_id: cameraId, audio_output_mode: 0, use_custom_audio_device: false }
+        : { device: cameraId, use_preset: true, preset: "AVCaptureSessionPresetHigh", enable_audio: false },
       overlay: true,
     });
     await this._call("SetInputSettings", {
@@ -658,6 +720,16 @@ export class ObsController {
     // otherwise healthy, idle laptop in the server's ERROR state.
     const warnings = [];
     const advisories = [];
+    let overlayReady = false;
+    if (current && this.state.configured) {
+      const scene = await this._call("GetSceneItemList", { sceneName: this.names.scene });
+      overlayReady = Boolean(scene.sceneItems?.some(item => item.sourceName === this.names.overlay && item.sceneItemEnabled !== false));
+      if (overlayReady && this.state.overlayDigest && this.state.target && !this.state.recordOnly) {
+        const { inputSettings } = await this._call("GetInputSettings", { inputName: this.names.overlay });
+        overlayReady = typeof inputSettings?.url === "string" && serviceDigest(inputSettings.url, "") === this.state.overlayDigest;
+      }
+      if (!overlayReady) advisories.push("Check the Fieldrush scoreboard source and rerun camera setup.");
+    }
     if (!current) warnings.push("Select the Fieldrush OBS profile and scene collection.");
     let cameraAvailable = false;
     let microphoneAvailable = this.state.microphoneId === null;
@@ -668,7 +740,7 @@ export class ObsController {
     }
     if (this.state.configured && !cameraAvailable) warnings.push("The selected camera is disconnected or unavailable.");
     if (this.state.configured && !microphoneAvailable) warnings.push("The selected microphone is disconnected or unavailable.");
-    if (this.state.target && !stream.outputActive && record.outputActive) warnings.push("The local backup is recording, but the stream is offline. Retry streaming when the connection returns.");
+    if (this.state.target && !this.state.recordOnly && !stream.outputActive && record.outputActive) warnings.push("The local backup is recording, but the stream is offline. Retry streaming when the connection returns.");
     if (stream.outputActive && !record.outputActive) warnings.push("Streaming without a local backup. Check recording storage in OBS.");
     if (record.outputActive && record.outputPaused) warnings.push("The local backup is paused. Resume recording in OBS.");
     if (this.state.recordIntent || this.state.streamIntent) warnings.push("An OBS operation is awaiting confirmation. Keep this session open and check OBS before changing setup.");
@@ -678,7 +750,7 @@ export class ObsController {
       testing: this.state.localTest === true || Boolean(this.state.testStream),
       recordingPaused: record.outputPaused === true, reconnecting: stream.outputReconnecting === true,
       configured: this.state.configured === true && current,
-      cameraAvailable, microphoneAvailable,
+      cameraAvailable, microphoneAvailable, overlayReady,
       audioMuted: this.state.microphoneId === null,
       audioLevel: Date.now() - this.audioLevelAt < 3000 ? this.audioLevel : null,
       currentFixtureId: this.state.target?.fixtureId ?? null,
@@ -686,6 +758,9 @@ export class ObsController {
       recordingDirectory: this.state.recordingDirectory ?? null,
       lastRecordingPath: this.state.lastRecordingPath ?? null,
       outputBytes: stream.outputBytes ?? 0,
+      recordingMs: record.outputDuration ?? 0,
+      offlineRecording: Boolean(this.state.target && record.outputActive && (!stream.outputActive || stream.outputReconnecting)),
+      quality: this.state.quality ?? "1080p",
       droppedFrames: stream.outputSkippedFrames ?? 0,
       totalFrames: stream.outputTotalFrames ?? 0,
       warnings,
@@ -777,6 +852,27 @@ export class ObsController {
     return this.status();
   }
 
+  // A recording-only session carries a real game target but no stream key or
+  // remote overlay. Only an explicit authenticated START for this game may
+  // add a stream, and it must reuse this exact file.
+  startRecording(command) {
+    return this._exclusive(async () => {
+      const target = targetFor(command);
+      if (!this.state.configured || !command.deviceKey) throw new Error("Complete camera setup and prepare this match online first.");
+      await this._idle();
+      await this._assertWorkspace();
+      await this._assertSelectedDevices();
+      await this._applyDevices();
+      await this._silenceUnselectedAudio(this.state.microphoneId !== null);
+      await this._configureScene();
+      await this._call("SetInputSettings", { inputName: this.names.overlay, inputSettings: { url: "about:blank" }, overlay: true });
+      await this._persist({ ...await this._newOutputSession(), target, recordOnly: true, fromOffline: true,
+        deviceKey: command.deviceKey, serviceDigest: null, streamingOwned: false });
+      await this._startOutput("record");
+      return this.status();
+    });
+  }
+
   start(command) { return this._exclusive(() => this._start(command)); }
 
   async _start(command) {
@@ -799,7 +895,13 @@ export class ObsController {
       throw new Error("Finish the current Fieldrush broadcast before starting another match.");
     }
     const digest = serviceDigest(command.rtmpsUrl, command.streamKey);
-    if (this.state.target && this.state.serviceDigest !== digest) {
+    if (this.state.target && this.state.deviceKey && this.state.deviceKey !== command.deviceKey) {
+      throw new Error("This camera session belongs to a different laptop pairing.");
+    }
+    if (this.state.recordOnly && this.state.target && (!record.outputActive || stream.outputActive || this.state.serviceDigest !== null)) {
+      throw new Error("Check the original offline recording and stop any unrelated stream before continuing.");
+    }
+    if (this.state.target && !this.state.recordOnly && this.state.serviceDigest !== digest) {
       throw new Error("This match has different stream credentials. Stop the current stream first.");
     }
     if (this.state.streamIntent?.action === "stop" || this.state.recordIntent?.action === "stop") {
@@ -838,7 +940,8 @@ export class ObsController {
       streamServiceSettings: { server: command.rtmpsUrl, key: command.streamKey, use_auth: false },
     });
     await this._persist({ target, serviceDigest: digest, streamingOwned: false,
-      ...(!this.state.target ? await this._newOutputSession() : {}) });
+      recordOnly: false, overlayDigest: serviceDigest(command.overlayUrl, ""),
+      ...(!this.state.target ? { ...await this._newOutputSession(), fromOffline: false, deviceKey: command.deviceKey } : {}) });
     if (!record.outputActive) {
       const started = await this._startOutput("record");
       if (!started.outputActive || started.outputPaused) throw new Error("The local backup did not start. Check recording storage in OBS before streaming.");
@@ -885,7 +988,7 @@ export class ObsController {
     if (await this._releaseAfterVerifiedRestart()) return this.status();
     await this._stopOutput("stream");
     await this._stopOutput("record");
-    await this._persist({ target: null, serviceDigest: null, streamingOwned: false, recordingOwned: false, outputSessionId: null });
+    await this._persist({ target: null, recordOnly: false, fromOffline: false, deviceKey: null, serviceDigest: null, streamingOwned: false, recordingOwned: false, outputSessionId: null });
     return this.status();
   }
 }

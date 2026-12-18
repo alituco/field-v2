@@ -49,6 +49,7 @@ export async function GET(request: NextRequest) {
       assignmentsRows,
       soloGamesRows,
       soloAssignmentsRows,
+      pairings,
     ] = await Promise.all([
       loadAllRows((from, to) => context.db
         .from("referee_profiles")
@@ -66,27 +67,36 @@ export async function GET(request: NextRequest) {
         .order("time_slot").order("id").range(from, to)),
       loadAllRows((from, to) => context.db
         .from("fixture_referee_assignments")
-        .select("fixture_id,referee_id").order("fixture_id").range(from, to)),
+        .select("fixture_id,referee_id,camera_label,revision").order("fixture_id").range(from, to)),
       loadAllRows((from, to) => context.db
         .from("open_queue_games")
-        .select("id,status,venue,starts_at,ends_at,timezone")
+        .select("id,status,venue,starts_at,ends_at,timezone,field_id,location_city")
         .in("status", ["OPEN", "FULL", "LIVE", "FINAL", "CANCELLED"])
         .order("starts_at").order("id").range(from, to)),
       loadAllRows((from, to) => context.db
         .from("open_queue_referee_assignments")
-        .select("game_id,referee_id").order("game_id").range(from, to)),
+        .select("game_id,referee_id,camera_label,revision").order("game_id").range(from, to)),
+      loadAllRows((from, to) => context.db
+        .from("broadcast_device_credentials")
+        .select("match_kind,open_queue_game_id,fixture_id,revoked_at").order("device_key").range(from, to)),
     ]);
-
+    const pairedGames = new Set(pairings.filter(p => !p.revoked_at)
+      .map(p => String(p.match_kind) + ":" + String(p.open_queue_game_id ?? p.fixture_id)));
+    const allocation = (row: Record<string, unknown> | undefined, kind: string, id: string) => ({
+      revision: typeof row?.revision === "string" ? row.revision : null,
+      cameraLabel: typeof row?.camera_label === "string" ? row.camera_label : null,
+      paired: pairedGames.has(kind + ":" + id),
+    });
     const refereeByFixture = new Map(
       assignmentsRows.map((row) => [
         String(row.fixture_id),
-        String(row.referee_id),
+        row,
       ]),
     );
     const refereeBySoloGame = new Map(
       soloAssignmentsRows.map((row) => [
         String(row.game_id),
-        String(row.referee_id),
+        row,
       ]),
     );
 
@@ -110,16 +120,19 @@ export async function GET(request: NextRequest) {
       } satisfies RefereeListItem)),
       fixtures: [
         ...fixturesRows.map((row) =>
-          normalizeAssignableFixture(
-            row as Record<string, unknown>,
-            refereeByFixture.get(String(row.id)) ?? null,
-          )
+          ({
+            ...normalizeAssignableFixture(row, refereeByFixture.get(String(row.id))?.referee_id ?? null),
+            ...allocation(refereeByFixture.get(String(row.id)), "CLAN", String(row.id)),
+            timezone: "Asia/Bahrain",
+          })
         ),
         ...soloGamesRows.map((row) =>
-          normalizeAssignableSoloGame(
-            row as Record<string, unknown>,
-            refereeBySoloGame.get(String(row.id)) ?? null,
-          )
+          ({
+            ...normalizeAssignableSoloGame(row, refereeBySoloGame.get(String(row.id))?.referee_id ?? null),
+            ...allocation(refereeBySoloGame.get(String(row.id)), "SOLO", String(row.id)),
+            timezone: String(row.timezone || "Asia/Bahrain"),
+            fieldId: row.field_id ?? null, city: row.location_city ?? null,
+          })
         ),
       ].sort((left, right) =>
         `${left.matchDate} ${left.timeSlot}`.localeCompare(
@@ -144,70 +157,25 @@ export async function POST(request: NextRequest) {
   if (adminError) return adminError;
 
   try {
-    const body = (await request.json()) as {
-      fixtureId?: string;
-      refereeId?: string | null;
-      matchKind?: "CLAN" | "SOLO";
-    };
-    const fixtureId = requireValue(body.fixtureId, "Missing fixture.");
-    if (!UUID.test(fixtureId)) throw new Error("Choose a valid game.");
-    if (body.matchKind !== "CLAN" && body.matchKind !== "SOLO") {
-      throw new Error("Game type must be clan or solo.");
+    const body = await request.json();
+    if (typeof body?.fixtureId !== "string" || !UUID.test(body.fixtureId) ||
+        !["SOLO", "CLAN"].includes(body.matchKind) ||
+        !(body.refereeId === null || (typeof body.refereeId === "string" && UUID.test(body.refereeId))) ||
+        !(body.revision === null || (typeof body.revision === "string" && UUID.test(body.revision)))) {
+      throw new Error("Refresh and select a valid game and referee.");
     }
-    const isSolo = body.matchKind === "SOLO";
-    const assignmentTable = isSolo
-      ? "open_queue_referee_assignments"
-      : "fixture_referee_assignments";
-    const idColumn = isSolo ? "game_id" : "fixture_id";
-    const gameTable = isSolo ? "open_queue_games" : "fixtures";
-    const { data: game, error: gameError } = await context.db
-      .from(gameTable)
-      .select("id,status")
-      .eq("id", fixtureId)
-      .maybeSingle();
-    if (gameError) throw gameError;
-    if (!game) throw new Error("Game not found.");
-    if (!isAssignableStatus(String(game.status), isSolo)) {
-      throw new Error(
-        String(game.status) === "LIVE"
-          ? "A live referee assignment is locked."
-          : "Only upcoming games can be assigned.",
-      );
-    }
-
-    if (!body.refereeId) {
-      const { error } = await context.db
-        .from(assignmentTable)
-        .delete()
-        .eq(idColumn, fixtureId);
-
-      if (error) throw error;
-      return NextResponse.json({ ok: true });
-    }
-
-    if (!UUID.test(body.refereeId)) throw new Error("Choose a valid referee.");
-    const { data: referee, error: refereeError } = await context.db
-      .from("referee_profiles")
-      .select("profile_id")
-      .eq("profile_id", body.refereeId)
-      .eq("is_active", true)
-      .maybeSingle();
-    if (refereeError) throw refereeError;
-    if (!referee) throw new Error("That referee is not active.");
-
-    const { error } = await context.db
-      .from(assignmentTable)
-      .upsert(
-        {
-          [idColumn]: fixtureId,
-          referee_id: body.refereeId,
-          assigned_by: context.referee.profileId,
-        },
-        { onConflict: idColumn },
-      );
-
-    if (error) throw error;
-    return NextResponse.json({ ok: true });
+    if (body.refereeId && (typeof body.cameraLabel !== "string" || !body.cameraLabel.trim() ||
+        body.cameraLabel.length > 48)) throw new Error("Enter the Fieldrush camera label.");
+    const { data, error } = await context.db.rpc("ops_assign", {
+      actor: context.referee.profileId, game_kind: body.matchKind, game_id_to_use: body.fixtureId,
+      new_ref: body.refereeId, camera: body.refereeId ? body.cameraLabel.trim() : null,
+      prior_revision: body.revision, handover: body.confirmHandover === true,
+      reason_to_use: typeof body.reason === "string" ? body.reason.trim() : null,
+    });
+    if (error) return NextResponse.json({
+      error: error.code === "P0001" ? error.message : "Could not assign this referee. Check staff access and refresh.",
+    }, { status: error.code === "42501" ? 403 : 409 });
+    return NextResponse.json(data);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not assign referee." },
@@ -302,15 +270,4 @@ function asObject(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
   }
   return {};
-}
-
-function requireValue(value: string | undefined, message: string) {
-  if (!value) throw new Error(message);
-  return value;
-}
-
-function isAssignableStatus(status: string, isSolo: boolean) {
-  return isSolo
-    ? status === "OPEN" || status === "FULL"
-    : status === "OPEN" || status === "SCHEDULED";
 }

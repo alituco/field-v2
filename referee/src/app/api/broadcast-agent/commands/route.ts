@@ -5,7 +5,7 @@ import { getBroadcastAgentContext } from "@/lib/broadcast-pairing";
 import {
   getFixtureBroadcast,
   getOpenQueueBroadcast,
-  getStreamCredentials,
+  activateBroadcastInput,
   isOpenQueueStreamReady,
   markBroadcastStopped,
   markOpenQueueBroadcastStopped,
@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
 
     const { data: queued, error: queuedError } = await db
       .from("broadcast_commands")
-      .select("id,fixture_id,open_queue_game_id,action")
+      .select("id,fixture_id,open_queue_game_id,action,created_at")
       .eq("device_key", configuredKey)
       .eq(context.matchKind === "SOLO" ? "open_queue_game_id" : "fixture_id", context.matchId)
       .eq("status", "PENDING")
@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
       .update({ status: "CLAIMED", claimed_at: new Date().toISOString() })
       .eq("id", queued.id)
       .eq("status", "PENDING")
-      .select("id,fixture_id,open_queue_game_id,action")
+      .select("id,fixture_id,open_queue_game_id,action,created_at")
       .maybeSingle();
     if (claimError) throw claimError;
     if (!claimed) return NextResponse.json({ command: null });
@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
     const broadcast = isSolo
       ? await getOpenQueueBroadcast(db, matchId)
       : await getFixtureBroadcast(db, matchId);
-    if (!broadcast?.liveInputId) throw new Error("Fixture stream input is missing.");
+    if (!broadcast || broadcast.deviceKey !== configuredKey) throw new Error("Fixture stream input is missing.");
 
     const command: Record<string, unknown> = {
       id: String(claimed.id),
@@ -84,6 +84,7 @@ export async function GET(request: NextRequest) {
       fixtureId,
       openQueueGameId,
       action: String(claimed.action),
+      createdAt: claimed.created_at,
     };
 
     if (claimed.action === "START_STREAM") {
@@ -92,9 +93,14 @@ export async function GET(request: NextRequest) {
         : ["SCHEDULED", "LIVE"].includes(context.matchStatus);
       if (!ready) {
         await db.from("broadcast_commands").update({ status: "FAILED", completed_at: new Date().toISOString(), error_message: "Match is no longer ready to stream." }).eq("id", claimed.id);
+        await db.from(isSolo ? "open_queue_broadcasts" : "fixture_broadcasts")
+          .update({ status: "ERROR", error_message: "Match is no longer ready to stream." })
+          .eq("device_key", configuredKey).eq("status", "STARTING");
+        if (!broadcast.liveInputId) await db.from("broadcast_device_credentials").update({ reservation_active: false })
+          .eq("device_key", configuredKey).is("revoked_at", null);
         return NextResponse.json({ command: null });
       }
-      const credentials = await getStreamCredentials(broadcast.liveInputId);
+      const credentials = await activateBroadcastInput(db, broadcast, configuredKey, claimed.id);
       const overlayOrigin = new URL(request.nextUrl.origin);
       if (overlayOrigin.hostname === "localhost") {
         overlayOrigin.hostname = "127.0.0.1";
@@ -154,15 +160,16 @@ export async function POST(request: NextRequest) {
       command.action === "STOP_STREAM" &&
       command.status === "ACKNOWLEDGED";
     if (!repeatedSuccessfulStop) {
-      const { error: ackError } = await db
+      const { data: accepted, error: ackError } = await db
         .from("broadcast_commands")
         .update({
           status: ok ? "ACKNOWLEDGED" : "FAILED",
           completed_at: completedAt,
           error_message: errorMessage,
         })
-        .eq("id", command.id);
+        .eq("id", command.id).eq("status", command.status).select("id").maybeSingle();
       if (ackError) throw ackError;
+      if (!accepted) return NextResponse.json({ ok: true, ignored: true });
     }
 
     const fixtureId = command.fixture_id ? String(command.fixture_id) : null;
@@ -177,14 +184,14 @@ export async function POST(request: NextRequest) {
     const broadcastTable = isSolo ? "open_queue_broadcasts" : "fixture_broadcasts";
     const broadcastIdColumn = isSolo ? "game_id" : "fixture_id";
     if (ok && command.action === "STOP_STREAM") {
-      if (isSolo) await markOpenQueueBroadcastStopped(db, matchId);
-      else await markBroadcastStopped(db, matchId);
+      if (isSolo) await markOpenQueueBroadcastStopped(db, matchId, context.deviceKey);
+      else await markBroadcastStopped(db, matchId, context.deviceKey);
     } else if (ok) {
       if (command.action === "START_STREAM" && body.obsStreaming === true) {
         const { error: startedAtError } = await db
           .from(broadcastTable)
           .update({ stream_started_at: completedAt })
-          .eq(broadcastIdColumn, matchId)
+          .eq(broadcastIdColumn, matchId).eq("device_key", context.deviceKey)
           .is("stream_started_at", null);
         if (startedAtError) throw startedAtError;
       }
@@ -194,7 +201,8 @@ export async function POST(request: NextRequest) {
       await db
         .from(broadcastTable)
         .update({ status: "ERROR", error_message: errorMessage })
-        .eq(broadcastIdColumn, matchId);
+        .eq("status", command.action === "STOP_STREAM" ? "STOPPING" : "STARTING")
+        .eq(broadcastIdColumn, matchId).eq("device_key", context.deviceKey);
     }
 
     await db
@@ -215,7 +223,7 @@ export async function POST(request: NextRequest) {
 
     if (ok && command.action === "STOP_STREAM") {
       const { error: releaseError } = await db.from("broadcast_device_credentials")
-        .update({ reservation_active: false }).eq("device_key", context.deviceKey);
+        .update({ reservation_active: false }).eq("device_key", context.deviceKey).is("revoked_at", null);
       if (releaseError) throw releaseError;
     }
 

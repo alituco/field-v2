@@ -10,7 +10,7 @@ test('credentials persist encrypted with restrictive file permissions', async t 
   const store = new DesktopState(dir, fakeKeychain); await store.load();
   await store.update({ pairing: { token: 'private-device-token' } });
   const disk = await fs.readFile(path.join(dir, 'settings.enc')); assert.equal(disk.includes('private-device-token'), false);
-  assert.equal((await fs.stat(path.join(dir, 'settings.enc'))).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await fs.stat(path.join(dir, 'settings.enc'))).mode & 0o777, 0o600);
   const reloaded = new DesktopState(dir, fakeKeychain); await reloaded.load(); assert.equal(reloaded.value.pairing.token, 'private-device-token');
 });
 test('keychain unavailable never falls back to a plaintext credential file', async t => {

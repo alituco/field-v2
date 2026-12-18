@@ -37,6 +37,8 @@ export type BroadcastStatus =
   | "ERROR";
 
 export type FixtureBroadcastState = {
+  attemptId?: string | null;
+  needsReview?: boolean;
   matchKind?: MatchKind;
   fixtureId: string;
   openQueueGameId?: string | null;
@@ -322,6 +324,12 @@ export type RefereeListItem = {
 };
 
 export type AssignableFixture = {
+  revision?: string | null;
+  cameraLabel?: string | null;
+  paired?: boolean;
+  timezone?: string;
+  fieldId?: string | null;
+  city?: string | null;
   matchKind: MatchKind;
   id: string;
   status: FixtureStatus;

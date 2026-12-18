@@ -468,7 +468,7 @@ test("forced-disconnect route cleans test before releasing pitch, and retains ho
     };
     const route = load("../src/app/api/referee/broadcast-pairing/route.ts", {
       "@/lib/referee-session": { requireReferee: async () => ({ db, referee: { profileId: "admin", role: "admin" } }), isRefereeContext: () => true },
-      "@/lib/broadcast-pairing": {}, "@/lib/cloudflare-stream": {}, "@/lib/broadcasts": {},
+      "@/lib/broadcast-link": {}, "@/lib/broadcast-pairing": {}, "@/lib/cloudflare-stream": {}, "@/lib/broadcasts": {},
       "@/lib/broadcast-camera-test": {
         cloudflareCameraTestProvider: () => ({}),
         cleanupRevokedCameraTest: async (context, marker) => {

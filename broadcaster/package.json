@@ -1,7 +1,7 @@
 {
   "name": "field-broadcaster",
-  "version": "0.3.0",
-  "description": "Guided Mac camera setup for Fieldrush referees",
+  "version": "0.4.0",
+  "description": "Match camera setup, streaming and backup recording for Fieldrush referees",
   "author": "Fieldrush",
   "main": "src/desktop/main.mjs",
   "private": true,
@@ -11,11 +11,16 @@
     "desktop": "electron .",
     "test": "node --test test/*.test.mjs",
     "package:mac:local": "electron-builder --mac dir --arm64 -c.mac.identity=null -c.mac.hardenedRuntime=false -c.mac.notarize=false",
-    "package:mac": "node scripts/build-mac.mjs"
+    "package:mac": "node scripts/build.mjs mac",
+    "package:mac:staging": "node scripts/build.mjs mac staging",
+    "package:win": "node scripts/build.mjs win",
+    "package:win:staging": "node scripts/build.mjs win staging"
   },
   "dependencies": {
     "dotenv": "^17.4.2",
-    "obs-websocket-js": "^5.0.8"
+    "electron-updater": "^6.8.11",
+    "obs-websocket-js": "^5.0.8",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "electron": "44.9.0",
@@ -25,13 +30,39 @@
     "appId": "gg.fieldrush.broadcaster",
     "productName": "Fieldrush Broadcaster",
     "asar": true,
-    "files": ["src/desktop/**/*", "src/agent-client.mjs", "src/desktop-state.mjs", "src/desktop-environments.mjs", "src/obs-controller.mjs", "src/obs-process.mjs", "src/desktop-url.mjs", "src/recording-upload.mjs", "package.json"],
-    "extraResources": [{ "from": "../mobile/assets/fonts", "to": "fonts", "filter": ["Outfit.ttf", "Outfit-LICENSE.txt", "PlusJakartaSans.ttf", "PlusJakartaSans-LICENSE.txt"] }],
-    "directories": { "output": "dist" },
+    "files": [
+      "src/desktop/**/*",
+      "src/agent-client.mjs",
+      "src/desktop-state.mjs",
+      "src/desktop-environments.mjs",
+      "src/obs-controller.mjs",
+      "src/obs-process.mjs",
+      "src/desktop-url.mjs",
+      "src/recording-upload.mjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../mobile/assets/fonts",
+        "to": "fonts",
+        "filter": [
+          "Outfit.ttf",
+          "Outfit-LICENSE.txt",
+          "PlusJakartaSans.ttf",
+          "PlusJakartaSans-LICENSE.txt"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
     "mac": {
       "icon": "../mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
       "category": "public.app-category.video",
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "hardenedRuntime": true,
       "notarize": true,
       "entitlements": "build/entitlements.mac.plist",
@@ -39,7 +70,21 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Preview your selected match camera before broadcasting.",
         "NSMicrophoneUsageDescription": "Check field audio before broadcasting your match."
-      }
+      },
+      "artifactName": "Fieldrush-Broadcaster-${version}-mac-${arch}.${ext}"
+    },
+    "win": {
+      "icon": "../mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "Fieldrush-Broadcaster-${version}-win-${arch}.${ext}",
+      "verifyUpdateCodeSignature": true
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
     }
   }
 }

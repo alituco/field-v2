@@ -35,11 +35,14 @@ export class AgentClient {
     if (origin !== this.origin || (token && (this.store.value.pairing?.server !== origin || token !== this.store.value.pairing.token))) {
       throw new Error('The match credential does not belong to this environment. Pair this laptop again.');
     }
+    const requested = this.now();
     const response = await this.fetcher(origin + path, {
       method, redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    const serverTime = Date.parse(response.headers?.get('date'));
+    if (Number.isFinite(serverTime)) this.clockUncertaintyMs = Math.ceil(Math.max(Math.abs(this.now() - serverTime), Math.abs(requested - serverTime)) + 1000);
     const text = await response.text();
     const responseError = message => Object.assign(new Error(message), { status: response.status });
     if (text.length > 100_000) throw responseError('Fieldrush returned an invalid response.');
@@ -57,13 +60,17 @@ export class AgentClient {
     }
     return data;
   }
-  async pair(code, displayName) {
+  async assertCanPair() {
     if (this.busy) throw new Error('Wait for the current camera operation to finish.');
     const status = await this.obs.status();
     const owned = this.obs.getState?.() || {};
     if (!status.connected && (owned.target || owned.testStream || owned.localTest || owned.recordingOwned || owned.streamingOwned)) throw new Error('Reconnect OBS and confirm it is stopped before pairing another match.');
     if (owned.target || owned.testStream || owned.localTest) throw new Error('Clear the previous camera session with Stop video and recording before pairing another match.');
     if (status.streaming || status.recording) throw new Error('Stop streaming and recording before pairing another match.');
+    if (this.store.value.pairing || this.store.value.selectedOffline) throw new Error('Save the current match before pairing another game.');
+  }
+  async pair(code, displayName) {
+    await this.assertCanPair();
     const normalized = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (normalized.length !== 12) throw new Error('Enter the 12-character code shown on your match page.');
     if (typeof displayName !== 'string' || displayName.trim().length < 2 || displayName.trim().length > 80) throw new Error('Give this laptop a name between 2 and 80 characters.');
@@ -72,9 +79,42 @@ export class AgentClient {
     // Save before issuing the request: retrying a lost response uses the same credential.
     await this.store.update({ pendingPair: { code: normalized, token, server: this.origin } });
     const result = await this.request('/api/broadcast-agent/pair', { method: 'POST', token: null, body: { code: normalized, displayName: displayName.trim(), deviceToken: token } });
+    return this.acceptPairing(result, token);
+  }
+  async createLink(displayName) {
+    await this.assertCanPair();
+    if (typeof displayName !== 'string' || displayName.trim().length < 2 || displayName.trim().length > 80) throw new Error('Give this laptop a name between 2 and 80 characters.');
+    const token = randomBytes(32).toString('base64url');
+    const link = await this.request('/api/broadcast-agent/link', { method: 'POST', token: null,
+      body: { action: 'create', deviceToken: token, displayName: displayName.trim() } });
+    const url = new URL(link.url);
+    const expiry = Date.parse(link.expiresAt);
+    if (url.origin !== this.origin || url.username || url.password || url.href.length > 2048 ||
+        !(expiry > this.now() && expiry <= this.now() + 11 * 60_000) || url.href.includes(token)) {
+      throw new Error('Field Ops returned an invalid pairing link.');
+    }
+    await this.store.update({ pendingLink: { token, server: this.origin, expiresAt: link.expiresAt, url: url.href }, pendingPair: null });
+    return url.href;
+  }
+  async pollLink() {
+    const link = this.store.value.pendingLink;
+    if (!link || this.store.value.pairing) return null;
+    if (link.server !== this.origin || !(Date.parse(link.expiresAt) > this.now())) {
+      await this.store.update({ pendingLink: null });
+      throw new Error('This QR code expired. Show a new code to pair.');
+    }
+    const result = await this.request('/api/broadcast-agent/link', { method: 'POST', token: null,
+      body: { action: 'poll', deviceToken: link.token } });
+    if (result.pending === true) return null;
+    await this.assertCanPair();
+    if (this.store.value.pendingLink?.token !== link.token) return null;
+    return this.acceptPairing(result.session, link.token);
+  }
+  async acceptPairing(result, token) {
     this.validateSession(result);
-    await this.store.update({ pairing: { ...result, token, server: this.origin }, pendingPair: null, pendingAck: null, lastCommand: null, lastStreamTest: null });
+    await this.store.update({ pairing: { ...result, token, server: this.origin }, pendingPair: null, pendingLink: null, pendingAck: null, lastCommand: null, lastStreamTest: null });
     this.session = result;
+    this.reachable = true;
     this.error = null;
     return this.publicSession();
   }
@@ -92,8 +132,8 @@ export class AgentClient {
   publicSession() {
     const paired = this.session ?? this.store.value.pairing;
     if (!paired) return null;
-    const { deviceKey, displayName, matchId, matchKind, matchLabel, venue, startsAt, expiresAt, refereeName } = paired;
-    return { deviceKey, displayName, matchId, matchKind, matchLabel, venue, startsAt, expiresAt, refereeName };
+    const { deviceKey, displayName, matchId, matchKind, matchLabel, venue, city, pitch, timezone, startsAt, endsAt, expiresAt, refereeName } = paired;
+    return { deviceKey, displayName, matchId, matchKind, matchLabel, venue, city, pitch, timezone, startsAt, endsAt, expiresAt, refereeName };
   }
   start() {
     if (this.running) return;
@@ -114,6 +154,7 @@ export class AgentClient {
       if (Date.parse(paired.expiresAt) <= this.now()) {
         const error = new Error('Pairing expired. Get a new code from the match page.');
         error.status = 401;
+        error.expiredLocally = true;
         throw error;
       }
       const session = await this.request('/api/broadcast-agent/session');
@@ -121,15 +162,24 @@ export class AgentClient {
       if (session.deviceKey !== paired.deviceKey || session.matchKind !== paired.matchKind || session.matchId !== paired.matchId) throw new Error('Pairing did not match this laptop.');
       this.session = session;
       this.reachable = true;
+      await this.onSession?.();
       const status = await this.obs.status();
       await this.request('/api/broadcast-agent/heartbeat', { method: 'POST', body: {
         deviceKey: paired.deviceKey, displayName: paired.displayName,
         obsConnected: status.connected === true && status.configured === true && status.cameraAvailable !== false && status.microphoneAvailable !== false,
-        obsStreaming: status.streaming === true,
+        obsStreaming: status.streaming === true && !status.reconnecting && !status.testing,
         currentFixtureId: status.currentFixtureId ?? null,
         currentOpenQueueGameId: status.currentOpenQueueGameId ?? null,
         errorMessage: status.error ? safeMessage(status.error) : status.warnings?.length ? safeMessage(status.warnings.join(' ')) : null,
-        metadata: { agentVersion: '0.3.0', platform: 'darwin', recording: status.recording === true, configured: status.configured === true },
+        metadata: { agentVersion: this.version ?? '0.4.0', platform: process.platform, recording: status.recording === true,
+          configured: status.configured === true, cameraAvailable: status.cameraAvailable === true,
+          microphoneAvailable: status.microphoneAvailable === true, freeBytes: this.freeBytes ?? null,
+          onBattery: this.onBattery, powerConnected: this.onBattery === false,
+          minutesRemaining: this.minutesRemaining, bitrateKbps: status.quality === '720p' ? 3000 : 6000,
+          overlayReady: status.overlayReady === true,
+          droppedFrames: status.droppedFrames ?? 0, totalFrames: status.totalFrames ?? 0,
+          lastLocalTest: this.store.value.lastLocalTest ?? null, lastStreamTest: this.store.value.lastStreamTest ?? null,
+          reconnecting: status.reconnecting === true, offlineRecording: status.offlineRecording === true },
       } });
       const pending = this.store.value.pendingAck;
       if (pending) {
@@ -147,10 +197,25 @@ export class AgentClient {
       if ([401, 403].includes(error.status)) {
         // Revoked devices stop transmitting. A network failure alone never stops
         // local recording or affects the referee's match clock.
-        try { await this.obs.stopCurrent(); } catch { this.error += ' Stop OBS manually if it is still broadcasting.'; }
+        try {
+          // Expiry cannot invalidate an in-progress private capture. A revoked
+          // network stream must stop, including when OBS is reconnecting.
+          if (!this.obs.getState?.().recordOnly) {
+            if (this.obs.getState?.().target) await this.obs.noteCoverage?.({}, false).catch(() => {});
+            await this.obs.stopCurrent();
+          }
+        } catch { this.error += ' Stop OBS manually if it is still broadcasting.'; }
         this.stop();
         this.session = null;
-        await this.store.update({ pairing: null, pendingAck: null });
+        const { pairing, uploadGrants } = this.store.value;
+        const grant = uploadGrants?.find(game => game.deviceKey === pairing.deviceKey && game.authorized);
+        const { token: _token, ...offline } = pairing;
+        await this.store.update({ pairing: null, pendingAck: null,
+          selectedOffline: grant && error.expiredLocally ? offline : null,
+          uploadGrants: grant && !error.expiredLocally
+            ? uploadGrants.map(item => item === grant ? { ...item, revoked: true } : item)
+            : uploadGrants });
+        if (grant && error.expiredLocally) this.error = null;
       }
     } finally {
       this.busy = false;
@@ -171,7 +236,14 @@ export class AgentClient {
     }
     let result;
     try {
-      if (command.action === 'START_STREAM') { await this.beforeStart?.(); await this.obs.start(command); }
+      const state = this.obs.getState?.();
+      if (state?.recordOnly && !(Date.parse(command.createdAt) >= Date.parse(state.recordingStartedAt))) {
+        throw new Error('This command predates the local recording. Send a new command from match controls.');
+      }
+      if (command.action === 'START_STREAM') {
+        await this.beforeStart?.();
+        await this.obs.start({ ...command, deviceKey: paired.deviceKey });
+      }
       else await this.obs.stop(command);
       const status = await this.obs.status();
       result = { commandId: command.id, ok: true, errorMessage: null, obsStreaming: status.streaming === true };
