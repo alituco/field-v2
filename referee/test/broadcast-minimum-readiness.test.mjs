@@ -18,7 +18,7 @@ function harness(readiness = true, rpcError = null) {
       const query = {
         select() { return query; }, eq() { return query; },
         upsert(row) { value = row; return query; },
-        async maybeSingle() { return { data: null, error: null }; },
+        async maybeSingle() { return { data: value, error: null }; },
         async single() { return { data: value, error: null }; },
       };
       return query;
@@ -39,11 +39,12 @@ function harness(readiness = true, rpcError = null) {
   return { db, exports, checks, get creations() { return creations; } };
 }
 
-test("a server-approved partly booked game prepares its stream", async () => {
+test("a server-approved partly booked game prepares its row without provisioning before reservation", async () => {
   const h = harness(true);
   const result = await h.exports.ensureOpenQueueBroadcast(h.db, "game-1", "ref-1");
-  assert.equal(result.liveInputId, "a".repeat(32));
-  assert.equal(h.creations, 1);
+  assert.equal(result.status, "READY");
+  assert.equal(result.liveInputId, null);
+  assert.equal(h.creations, 0);
   assert.equal(h.checks.length, 1);
   assert.equal(h.checks[0].name, "solo_game_stream_ready");
   assert.equal(h.checks[0].args.game_id_to_use, "game-1");
@@ -71,6 +72,7 @@ function commandHarness(ready, action = "START_STREAM") {
   let credentialReads = 0;
   let readinessChecks = 0;
   const db = { from(table) {
+    if (table === "open_queue_broadcasts") return { update() { return this; }, eq() { return this; } };
     assert.equal(table, "broadcast_commands");
     const filters = [];
     let values;
@@ -95,9 +97,9 @@ function commandHarness(ready, action = "START_STREAM") {
     "@/lib/broadcast-agent-auth": { pairedBroadcastOverlayToken: () => "scoped-token" },
     "@/lib/broadcast-pairing": { getBroadcastAgentContext: async () => ({ db, deviceKey: "device-1", matchKind: "SOLO", matchId: "game-1", matchStatus: "OPEN" }) },
     "@/lib/broadcasts": {
-      getOpenQueueBroadcast: async () => ({ liveInputId: "a".repeat(32) }),
+      getOpenQueueBroadcast: async () => ({ liveInputId: "a".repeat(32), deviceKey: "device-1" }),
       isOpenQueueStreamReady: async () => { readinessChecks++; return ready; },
-      getStreamCredentials: async () => { credentialReads++; return { url: "rtmps://stream.example/live", streamKey: "private-key" }; },
+      activateBroadcastInput: async () => { credentialReads++; return { url: "rtmps://stream.example/live", streamKey: "private-key" }; },
     },
   };
   const exports = {};

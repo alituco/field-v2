@@ -1,21 +1,23 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import QRCode from 'qrcode';
+import { gameSummary, matchesGame, describeGame, recordingPermission, grantFor, prepareGame, selectGame } from './games.mjs';
+import { IdleUpdates } from './updates.mjs';
+import { UploadQueue, recordingStat } from './upload-queue.mjs';
 import { DesktopState } from '../desktop-state.mjs';
-import { AgentClient, safeMessage, serverOrigin } from '../agent-client.mjs';
+import { AgentClient, safeMessage, serverOrigin, PRODUCTION_ORIGIN, STAGING_ORIGIN } from '../agent-client.mjs';
 import { ObsController } from '../obs-controller.mjs';
-import { isDesktopDocument, recoveryPreviewUrl } from '../desktop-url.mjs';
-import { uploadRecording } from '../recording-upload.mjs';
-import { obsProcessIdentity } from '../obs-process.mjs';
+import { isDesktopDocument } from '../desktop-url.mjs';
+import { obsProcessIdentity, openObs } from '../obs-process.mjs';
 import { recordingDiskPolicy, requireRecordingSpace, SAFETY_RESERVE_BYTES } from './disk-policy.mjs';
 import { initializeEnvironment, switchEnvironment, saveEnvironmentObsState, assertRecoveryEnvironment, assertCanForgetPairing } from '../desktop-environments.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-const runFile = promisify(execFile);
+
 const appOrigin = 'fieldrush://desktop';
 protocol.registerSchemesAsPrivileged([{ scheme: 'fieldrush', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -24,7 +26,8 @@ let operationBusy = false;
 let quitting = false;
 let latest = {};
 let stateError = null;
-let progress = null, recoveryAbort = null, reconnectAllowed = false, reconnectAt = 0;
+let queue, updates, channel, linkTimer, qr, obsVersion, lastNetworkTest, installing = false;
+let progress = null, reconnectAllowed = false, reconnectAt = 0;
 let refreshing = null;
 
 function trusted(event) {
@@ -39,10 +42,11 @@ function handle(name, fn) {
   });
 }
 async function operation(fn) {
-  if (operationBusy) throw new Error('Another setup step is running. Please wait.');
+  if (operationBusy || installing) throw new Error('Another setup step is running. Please wait.');
   operationBusy = true;
   agent?.stop();
   try {
+    await queue.interrupt();
     const deadline = Date.now() + 45_000;
     while (agent?.busy && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
     if (agent?.busy) throw new Error('Fieldrush is still syncing. Try again shortly.');
@@ -50,7 +54,7 @@ async function operation(fn) {
   } finally {
     operationBusy = false;
     progress = null;
-    if (store.value.pairing) agent.start();
+    if (store.value.pairing && !quitting) agent.start();
     await refresh();
   }
 }
@@ -70,6 +74,9 @@ async function refreshState() {
   }
   const status = await obs.status().catch(() => ({ connected: false, streaming: false, recording: false }));
   const owned = obs.getState();
+  if (owned.target && owned.recordingStartedAt && !operationBusy && !agent.busy) {
+    await obs.noteCoverage(status, agent.reachable).catch(() => { stateError = 'Could not save connection history. Check the disk.'; });
+  }
   const outputUncertain = !status.connected && Boolean(owned.streamingOwned || owned.recordingOwned || owned.testStream || owned.localTest);
   if ((status.streaming || status.recording || outputUncertain || operationBusy) && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension');
   if (!status.streaming && !status.recording && !outputUncertain && !operationBusy && blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined; }
@@ -82,34 +89,81 @@ async function refreshState() {
     stateError = 'Recording stopped: less than 256 MB of disk space remains. Free space before restarting.';
     await obs.stopCurrent().catch(() => { stateError = 'Disk nearly full. Could not stop the recording automatically; stop OBS now.'; });
   }
+  agent.freeBytes = freeBytes;
+  const selected = agent.publicSession() || (store.value.selectedOffline && gameSummary(store.value.selectedOffline));
+  const preparedGames = (store.value.preparedGames || []).map(game => ({ ...gameSummary(game), prepared: Boolean(grantFor(store.value, game)) }));
+  const time = Date.now();
+  const equipmentOK = status.connected && status.cameraAvailable && status.microphoneAvailable && status.configured;
+  const fresh = stamp => equipmentOK && time - Date.parse(stamp) < 4 * 60 * 60_000;
+  const networkOK = agent.reachable && !status.reconnecting;
+  if ((!equipmentOK && store.value.lastLocalTest || (!equipmentOK || !networkOK) && store.value.lastStreamTest) && !operationBusy && !agent.busy) {
+    await store.update({ ...(!equipmentOK ? { lastLocalTest: null } : {}), lastStreamTest: null });
+  }
   latest = {
     server: store.value.server, development: !app.isPackaged,
-    displayName: store.value.displayName || `${os.userInfo().username}'s Mac`,
+    displayName: store.value.displayName || os.userInfo().username + '’s laptop',
+    platform: process.platform, stagingOnly: channel === 'staging', quality: store.value.quality || '1080p',
+    obsVersion, onBattery: powerMonitor.isOnBatteryPower(), lastNetworkTest,
+    remainingMinutes: freeBytes == null ? null : Math.floor(Math.max(0, freeBytes - SAFETY_RESERVE_BYTES) * 8 /
+      ((store.value.quality === '720p' ? 3160 : 6160) * 1000 * 60 * 1.1)),
+    preparedGames, prepared: recordingPermission(store.value),
+    link: store.value.pendingLink && qr ? { image: qr, expiresAt: store.value.pendingLink.expiresAt } : null,
+    jobs: queue.summaries(), update: updates?.state, canUpdate: canUpdate(),
     recordingDirectory: store.value.recordingDirectory || '',
     cameraId: store.value.cameraId || '', microphoneId: store.value.microphoneId ?? null,
     hasObsPassword: Boolean(store.value.obsPassword),
-    pairing: agent.publicSession(), reachable: agent.reachable,
-    status, freeBytes, diskPolicyLabel: diskPolicy.label, busy: operationBusy, progress, outputUncertain, outputHeld: Boolean(owned.target || owned.testStream || owned.localTest || owned.outputSessionId || owned.recordIntent || owned.streamIntent || owned.recordingOwned || owned.streamingOwned), canPauseUpload: Boolean(recoveryAbort), hasRecovery: Boolean(store.value.recovery),
+    pairing: selected, reachable: agent.reachable, offlineOnly: Boolean(store.value.selectedOffline),
+    status, freeBytes, diskPolicyLabel: diskPolicy.label, busy: operationBusy || installing, progress: progress || queue.progress, outputUncertain, outputHeld: Boolean(owned.target || owned.testStream || owned.localTest || owned.outputSessionId || owned.recordIntent || owned.streamIntent || owned.recordingOwned || owned.streamingOwned), canPauseUpload: Boolean(queue.current && queue.progress), hasRecovery: Boolean(store.value.recovery),
     error: stateError || agent.error || null,
-    lastLocalTest: store.value.lastLocalTest ?? null,
-    lastStreamTest: store.value.lastStreamTest ?? null,
+    lastLocalTest: fresh(store.value.lastLocalTest) ? store.value.lastLocalTest : null,
+    lastStreamTest: networkOK && fresh(store.value.lastStreamTest) ? store.value.lastStreamTest : null,
     version: app.getVersion(),
   };
+  agent.minutesRemaining = latest.remainingMinutes;
+  agent.onBattery = latest.onBattery;
   window.webContents.send('state-changed', latest);
   return latest;
 }
 
+async function checkFolder(folder) {
+  if (!folder) throw new Error('Choose a backup folder first.');
+  const space = await fs.statfs(folder);
+  requireRecordingSpace(space.bavail * space.bsize, recordingDiskPolicy(store.value.server, !app.isPackaged));
+  const test = path.join(folder, '.fieldrush-' + randomUUID() + '.tmp');
+  try {
+    await fs.writeFile(test, 'Fieldrush', { flag: 'wx', mode: 0o600 });
+    await fs.unlink(test);
+  } catch { throw new Error('Choose a writable recording folder and check the drive.'); }
+}
+
+function outputsBusy() {
+  const owned = obs.getState();
+  return Boolean(latest.status?.recording || latest.status?.streaming || owned.target || owned.outputSessionId ||
+    owned.recordIntent || owned.streamIntent || owned.localTest || owned.testStream || owned.streamingOwned || owned.recordingOwned);
+}
+function canUpdate() {
+  return !quitting && !operationBusy && !agent.busy && !outputsBusy() && !queue.active && !queue.pending &&
+    !store.value.pairing && !store.value.selectedOffline && !store.value.pendingLink && !store.value.pendingPair && !store.value.recovery;
+}
+
+async function preflight() {
+  await queue.interrupt();
+  await checkFolder(store.value.recordingDirectory);
+  await obs.confirmFolder(store.value.recordingDirectory);
+}
+
 async function configureController() {
   if (store.value.cameraId && store.value.recordingDirectory) {
-    const space = await fs.statfs(store.value.recordingDirectory);
-    requireRecordingSpace(space.bavail * space.bsize, recordingDiskPolicy(store.value.server, !app.isPackaged));
-    await obs.configure({ cameraId: store.value.cameraId, microphoneId: store.value.microphoneId ?? null, recordingDirectory: store.value.recordingDirectory });
+    await checkFolder(store.value.recordingDirectory);
+    await obs.configure({ cameraId: store.value.cameraId, microphoneId: store.value.microphoneId ?? null,
+      recordingDirectory: store.value.recordingDirectory, quality: store.value.quality });
+    await obs.confirmFolder(store.value.recordingDirectory);
   }
 }
 
 async function requireKnownIdle() {
   const status = await obs.status(), owned = obs.getState();
-  if (status.streaming || status.recording || owned.target || owned.testStream || owned.localTest || (!status.connected && (owned.recordingOwned || owned.streamingOwned))) {
+  if (status.streaming || status.recording || owned.outputSessionId || owned.recordIntent || owned.streamIntent || owned.target || owned.testStream || owned.localTest || (!status.connected && (owned.recordingOwned || owned.streamingOwned))) {
     throw new Error('Reconnect OBS and stop the video and recording before changing this setup.');
   }
 }
@@ -117,31 +171,66 @@ async function requireKnownIdle() {
 function createControllers() {
   const server = store.value.server;
   const controller = new ObsController({
-    getProcessIdentity: obsProcessIdentity,
+    getProcessIdentity: obsProcessIdentity, recordingStat,
     workspaceId: store.value.workspaceId, savedState: store.value.obsState || {},
     saveState: value => saveEnvironmentObsState(store, server, value),
     allowedOverlayOrigins: [server],
   });
   obs = controller;
   agent = new AgentClient({ store, obs: controller, development: !app.isPackaged, onChange: () => void refresh() });
+  queue = new UploadQueue(store, { development: !app.isPackaged });
+  agent.version = app.getVersion();
   agent.beforeStart = async () => {
-    if (!(await controller.status()).recording) {
-      if (!store.value.recordingDirectory) throw new Error('Choose a backup recording folder.');
-      const space = await fs.statfs(store.value.recordingDirectory);
-      requireRecordingSpace(space.bavail * space.bsize, recordingDiskPolicy(server, !app.isPackaged));
-    }
+    await queue.interrupt();
+    if (!(await controller.status()).recording) await preflight();
   };
 }
 
+async function onPaired() {
+  qr = null;
+  stateError = null;
+  try { await prepareGame(agent); }
+  catch (error) { stateError = 'Paired. Offline preparation failed. ' + safeMessage(error); }
+}
+
+async function pollLink() {
+  if (quitting || installing || operationBusy || !store.value.pendingLink) return;
+  try {
+    await operation(async () => {
+      if (await agent.pollLink()) await onPaired();
+    });
+  } catch (error) {
+    stateError = safeMessage(error);
+    if ([400, 401, 403, 404, 410].includes(error.status)) await store.update({ pendingLink: null });
+  }
+}
+
+async function background() {
+  if (quitting || installing || operationBusy) return;
+  await refresh();
+  if (quitting || installing || operationBusy || agent.busy || outputsBusy()) return;
+  void updates?.check();
+  await queue.pump();
+}
+
 app.whenReady().then(async () => {
-  if (process.platform !== 'darwin') { await dialog.showMessageBox({ message: 'This version of Fieldrush Broadcaster supports Mac only.' }); app.quit(); return; }
-  store = new DesktopState(app.getPath('userData'), safeStorage);
+  if (!['darwin', 'win32'].includes(process.platform)) { await dialog.showMessageBox({ message: 'Use a Mac or Windows laptop for Fieldrush Broadcaster.' }); app.quit(); return; }
+  channel = app.isPackaged ? JSON.parse(await fs.readFile(path.join(app.getAppPath(), 'package.json'), 'utf8')).desktopChannel : null;
+  store = new DesktopState(app.getPath('userData'), safeStorage, channel === 'stable' ? PRODUCTION_ORIGIN : STAGING_ORIGIN);
   // Never overwrite an existing encrypted setup when the keychain is locked.
   await store.load();
+  if (channel === 'staging' && store.value.server !== STAGING_ORIGIN) throw new Error('Staging cannot open a production profile.');
   // Preserve legacy staging recordings and credentials within their original
   // environment. Invalid saved origins fail closed without overwriting evidence.
   await initializeEnvironment(store, !app.isPackaged);
   createControllers();
+  if (channel === 'stable') {
+    const { default: updaterModule } = await import('electron-updater');
+    updates = new IdleUpdates(updaterModule.autoUpdater, canUpdate);
+  }
+  if (store.value.pendingLink && new URL(store.value.pendingLink.url).origin === store.value.server) {
+    qr = await QRCode.toDataURL(store.value.pendingLink.url, { width: 240 });
+  }
 
   protocol.handle('fieldrush', async request => {
     const url = new URL(request.url);
@@ -169,14 +258,16 @@ app.whenReady().then(async () => {
   ]));
   handle('state', refresh);
   handle('open-obs', async () => {
-    try { await fs.access('/Applications/OBS.app'); await runFile('/usr/bin/open', ['-a', '/Applications/OBS.app']); }
+    try { await openObs(); }
     catch { await shell.openExternal('https://obsproject.com/download'); }
   });
   handle('open-referee', () => shell.openExternal(serverOrigin(store.value.server, !app.isPackaged) + '/'));
   handle('open-guide', () => shell.openExternal(serverOrigin(store.value.server, !app.isPackaged) + '/broadcast/setup'));
   handle('set-server', value => operation(async () => {
+    if (channel === 'staging' && value !== STAGING_ORIGIN) throw new Error('This installer is for staging rehearsals only.');
     if (!await switchEnvironment({ store, obs, agent, server: value, development: !app.isPackaged })) return false;
     reconnectAllowed = false;
+    obsVersion = lastNetworkTest = qr = null;
     stateError = null;
     createControllers();
     return true;
@@ -185,6 +276,8 @@ app.whenReady().then(async () => {
     const password = typeof value?.password === 'string' && value.password ? value.password : store.value.obsPassword;
     if (typeof password !== 'string' || !password || password.length > 1024) throw new Error('Enter the password from OBS → Tools → WebSocket Server Settings.');
     await obs.connect({ url: 'ws://127.0.0.1:4455', password });
+    try { obsVersion = await obs.verifyInstallation(); }
+    catch (error) { reconnectAllowed = false; await obs.disconnect(); throw error; }
     await store.update({ obsPassword: password });
     reconnectAllowed = true;
     const status = await obs.status();
@@ -197,25 +290,30 @@ app.whenReady().then(async () => {
     await requireKnownIdle();
     const result = await dialog.showOpenDialog(window, { title: 'Save match recordings', properties: ['openDirectory', 'createDirectory'], defaultPath: app.getPath('videos') });
     if (result.canceled) return null;
-    await store.update({ recordingDirectory: result.filePaths[0], lastLocalTest: null });
+    await checkFolder(result.filePaths[0]);
+    await store.update({ recordingDirectory: result.filePaths[0], lastLocalTest: null, lastStreamTest: null });
     return result.filePaths[0];
   }));
   handle('configure', value => operation(async () => {
     await requireKnownIdle();
     if (typeof value?.cameraId !== 'string' || !value.cameraId || (value.microphoneId !== null && typeof value.microphoneId !== 'string')) throw new Error('Select your USB camera and audio input.');
-    await store.update({ cameraId: value.cameraId, microphoneId: value.microphoneId, lastLocalTest: null, lastStreamTest: null });
+    if (!store.value.recordingDirectory) throw new Error('Choose a folder for the backup recording.');
+    await store.update({ cameraId: value.cameraId, microphoneId: value.microphoneId, quality: value.quality === '720p' ? '720p' : '1080p', lastLocalTest: null, lastStreamTest: null });
     await configureController();
   }));
   handle('preview', async () => obs.preview());
   handle('local-test', () => operation(async () => {
     await store.update({ lastLocalTest: null });
     progress = 'Recording a 10-second camera test…'; void refresh();
-    await obs.testRecording(10_000);
+    await preflight();
+    const test = await obs.testRecording(10_000);
+    await recordingStat(test.outputPath);
     await store.update({ lastLocalTest: new Date().toISOString() });
   }));
   handle('stream-test', () => operation(async () => {
     await store.update({ lastStreamTest: null });
     if (!store.value.pairing) throw new Error('Pair this laptop to a match first.');
+    await preflight();
     progress = 'Preparing a private test. It will not appear on your match page…'; void refresh();
     let failure = null;
     try {
@@ -239,84 +337,118 @@ app.whenReady().then(async () => {
     if (failure) throw failure;
     await store.update({ lastStreamTest: new Date().toISOString() });
   }));
-  handle('cancel-upload', async () => { recoveryAbort?.abort(new Error('Upload paused. Choose Recover a recording to resume.')); });
-  handle('restart-recovery', () => operation(async () => {
-    const pending = store.value.recovery;
-    if (pending) assertRecoveryEnvironment(pending, store.value.server);
-    if (pending?.uploaded && store.value.pairing?.deviceKey === pending.deviceKey) {
-      const current = await agent.request(`/api/broadcast-agent/recovery?uploadId=${encodeURIComponent(pending.uploadId)}`);
-      if (current.publicationPending) throw new Error('This replay replacement is already reserved. Choose Recover a recording to finish it before starting over.');
+  handle('practice-network', () => operation(async () => {
+    lastNetworkTest = null;
+    const response = await fetch(agent.origin + '/broadcast/setup', {
+      method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status >= 400) throw new Error('Field Ops is unavailable. Check the internet and try again.');
+    lastNetworkTest = new Date().toISOString();
+  }));
+  handle('cancel-upload', () => {
+    const id = queue.current;
+    if (id) return operation(async () => { await queue.control(id, 'pause'); });
+  });
+  handle('job-action', value => operation(async () => {
+    if (value?.action === 'locate') {
+      const job = queue.jobs.find(item => item.id === value.id);
+      if (!job) throw new Error('Recording not found.');
+      shell.showItemInFolder(job.path);
+      return;
     }
-    const answer = await dialog.showMessageBox(window, { type: 'warning', message: 'Start recording recovery over?', detail: 'This forgets the pending upload on this Mac, not your local recording or the match replay. Unpublished uploads remain private. An already attached replay is not removed.', buttons: ['Keep upload', 'Start over'], cancelId: 0, defaultId: 0 });
+    await queue.control(value?.id, value?.action);
+  }));
+  handle('restart-recovery', () => operation(async () => {
+    if (!store.value.recovery) return;
+    assertRecoveryEnvironment(store.value.recovery, store.value.server);
+    const answer = await dialog.showMessageBox(window, { type: 'warning', message: 'Forget this old upload attempt?',
+      detail: 'Your local backup stays on this laptop. A new upload will need administrator review.',
+      buttons: ['Keep upload', 'Start over'], cancelId: 0, defaultId: 0 });
     if (answer.response === 1) await store.update({ recovery: null });
   }));
   handle('recover-recording', () => operation(async () => {
     await requireKnownIdle();
-    const paired = store.value.pairing;
-    if (!paired) throw new Error('Recover the recording while this laptop is still paired to its finished match.');
-    const status = await obs.status();
-    if (status.streaming || status.recording) throw new Error('Finish the match and stop video and recording before recovery.');
-    let pending = store.value.recovery;
-    if (pending) assertRecoveryEnvironment(pending, store.value.server, paired);
-    if (pending && !pending.uploaded && Date.parse(pending.expiresAt) <= Date.now()) {
-      await store.update({ recovery: null });
-      throw new Error('The upload window expired. Your local recording is unchanged. Choose Recover a recording to start again.');
-    }
-    if (!pending || pending.deviceKey !== paired.deviceKey) {
-      const recordings = (obs.getState().recordings || []).filter(item =>
-        paired.matchKind === 'SOLO' ? item.openQueueGameId === paired.matchId : item.fixtureId === paired.matchId);
-      if (!recordings.length) throw new Error('No completed backup from this paired match is saved on this Mac. Recovery needs the original full recording and its saved start time.');
-      const chosen = await dialog.showOpenDialog(window, { title: 'Choose the original complete match recording', properties: ['openFile'], defaultPath: recordings.at(-1).path, filters: [{ name: 'Match recordings', extensions: ['mkv', 'mp4', 'mov'] }] });
-      if (chosen.canceled) return;
-      const manifest = recordings.find(item => item.path === chosen.filePaths[0]);
-      if (!manifest) throw new Error('Choose an original recording from this match. Edited files or other matches cannot be attached.');
-      const stat = await fs.stat(manifest.path);
-      if (!stat.isFile()) throw new Error('Choose the original recording file.');
-      const consent = await dialog.showMessageBox(window, { type: 'question', message: 'Upload this match backup?', detail: `${path.basename(manifest.path)} · ${(stat.size / 1024 ** 3).toFixed(2)} GB\nThe upload is private. You will preview and confirm it before the replay changes. Keep this app open; you can pause and resume the upload.`, buttons: ['Cancel', 'Upload privately'], cancelId: 0, defaultId: 0 });
-      if (consent.response !== 1) return;
-      const prepared = await agent.request('/api/broadcast-agent/recovery', { method: 'POST', body: { action: 'prepare', fileName: path.basename(manifest.path), size: stat.size, recordingStartedAt: manifest.recordingStartedAt } });
-      if (prepared.attached === true) { progress = 'This recording is already attached.'; await refresh(); return; }
-      if (typeof prepared.uploadId !== 'string' || (prepared.status !== 'ATTACHING' && (prepared.protocol !== 'tus' || typeof prepared.uploadUrl !== 'string'))) throw new Error('The recording upload was not prepared correctly.');
-      pending = { ...prepared, ...manifest, server: store.value.server, deviceKey: paired.deviceKey, size: stat.size, mtime: stat.mtimeMs, uploaded: prepared.status === 'ATTACHING' };
-      await store.update({ recovery: pending });
-    }
-    assertRecoveryEnvironment(pending, store.value.server, paired);
-    if (!pending.uploaded) {
-      recoveryAbort = new AbortController();
-      try {
-        await uploadRecording({ filePath: pending.path, uploadUrl: pending.uploadUrl, expectedSize: pending.size, expectedMtime: pending.mtime, signal: recoveryAbort.signal,
-          onProgress: (sent, total) => { progress = `Uploading private backup · ${Math.floor(sent / total * 100)}%`; void refresh(); } });
-        pending = { ...pending, uploaded: true }; await store.update({ recovery: pending });
-      } finally { recoveryAbort = null; }
-    }
-    progress = 'Checking the uploaded recording…'; await refresh();
-    const result = await agent.request(`/api/broadcast-agent/recovery?uploadId=${encodeURIComponent(pending.uploadId)}`);
-    if (result.status === 'ATTACHED') { await store.update({ recovery: null }); await dialog.showMessageBox(window, { message: 'The recovered replay is attached to the match.' }); return; }
-    if (result.status === 'EXPIRED' || result.status === 'FAILED') { await store.update({ recovery: null }); throw new Error('This upload expired or could not be processed. Your local recording is unchanged. Start recovery again.'); }
-    if (result.status !== 'READY') { await dialog.showMessageBox(window, { message: 'Your backup is uploaded and still processing.', detail: 'Nothing has been published. Choose Recover a recording again in a few minutes to preview and confirm it.' }); return; }
-    await shell.openExternal(recoveryPreviewUrl(result.playbackUrl));
-    const confirmation = await dialog.showMessageBox(window, { type: 'warning', message: 'Replace this match’s replay with the backup?', detail: 'Review the private preview opened in your browser. Confirm only if it contains the entire match, including kickoff and the finish. The server will also check its saved timestamps and duration.', buttons: ['Not yet', 'Replace replay'], cancelId: 0, defaultId: 0 });
-    if (confirmation.response !== 1) return;
-    const attached = await agent.request('/api/broadcast-agent/recovery', { method: 'POST', body: { action: 'attach', uploadId: pending.uploadId, recordingStartedAt: pending.recordingStartedAt } });
-    if (attached.attached !== true) throw new Error('The replay was not confirmed. Try recovery again.');
-    await store.update({ recovery: null });
-    await dialog.showMessageBox(window, { message: 'The recovered replay is now attached to the match.' });
+    const game = store.value.pairing || store.value.selectedOffline;
+    if (!game) throw new Error('Select the original game before recovery.');
+    const pending = store.value.recovery;
+    if (pending) assertRecoveryEnvironment(pending, store.value.server, game);
+    const recordings = (obs.getState().recordings || []).filter(item => matchesGame(item, game));
+    if (!recordings.length) throw new Error('No verified original recording is saved for this match.');
+    const chosen = pending ? { filePaths: [pending.path] } : await dialog.showOpenDialog(window, {
+      title: 'Choose the original full match recording', properties: ['openFile'], defaultPath: recordings.at(-1).path,
+      filters: [{ name: 'Match recordings', extensions: ['mkv', 'mp4', 'mov'] }],
+    });
+    if (chosen.canceled) return;
+    const manifest = recordings.find(item => item.path === chosen.filePaths[0]);
+    if (!manifest) throw new Error('Choose an original recording from this match.');
+    const consent = await dialog.showMessageBox(window, { type: 'question', message: 'Send this match backup for private review?',
+      detail: describeGame(game) + '\n' + path.basename(manifest.path) + '\nOnly an admin can approve publication. Keep Broadcaster open to finish uploading.',
+      buttons: ['Cancel', 'Upload privately'], cancelId: 0, defaultId: 0 });
+    if (consent.response !== 1) return;
+    if (!grantFor(store.value, game)) await prepareGame(agent);
+    if (!manifest.size && !pending) Object.assign(manifest, await recordingStat(manifest.path));
+    await queue.enqueue(manifest, grantFor(store.value, game), pending);
   }));
   handle('pair', value => operation(async () => {
     await store.update({ displayName: String(value?.displayName ?? '').trim() });
-    return await agent.pair(value?.code, value?.displayName);
+    const pairing = await agent.pair(value?.code, value?.displayName);
+    await onPaired();
+    return pairing;
+  }));
+  handle('show-link', value => operation(async () => {
+    const name = String(value?.displayName ?? '').trim();
+    const url = await agent.createLink(name);
+    await store.update({ displayName: name });
+    qr = await QRCode.toDataURL(url, { width: 240 });
+    stateError = null;
+  }));
+  handle('close-link', () => operation(async () => {
+    await store.update({ pendingLink: null });
+    qr = null;
+    stateError = null;
+  }));
+  handle('prepare-game', () => operation(async () => {
+    await requireKnownIdle();
+    await prepareGame(agent);
+    stateError = null;
+  }));
+  handle('select-game', deviceKey => operation(async () => {
+    await selectGame(agent, deviceKey);
+    qr = null;
+    stateError = null;
   }));
   handle('forget', () => operation(async () => {
-    await requireKnownIdle();
     assertCanForgetPairing(store.value);
-    const status = await obs.status();
-    if (status.streaming || status.recording) throw new Error('Stop the stream and recording before forgetting this match.');
-    await store.update({ pairing: null, pendingPair: null, pendingAck: null, lastCommand: null, lastStreamTest: null });
-    agent.session = null;
-    agent.reachable = false;
+    await selectGame(agent, null, true);
+    qr = null;
+    stateError = null;
   }));
+  handle('record-locally', () => operation(async () => {
+    await requireKnownIdle();
+    await preflight();
+    const game = agent.publicSession() || store.value.selectedOffline;
+    const permission = recordingPermission(store.value);
+    if (!game || !permission.allowed) throw new Error(permission.reason);
+    const answer = await dialog.showMessageBox(window, { type: 'question', message: 'Record this game locally?',
+      detail: describeGame(game) + '\nThis recording will upload privately for administrator review. Match controls still need internet.',
+      buttons: ['Cancel', 'Record locally'], cancelId: 0, defaultId: 0 });
+    if (answer.response !== 1) return;
+    const confirm = recordingPermission(store.value);
+    if (!confirm.allowed) throw new Error(confirm.reason);
+    await obs.startRecording({ deviceKey: game.deviceKey,
+      fixtureId: game.matchKind === 'CLAN' ? game.matchId : null, openQueueGameId: game.matchKind === 'SOLO' ? game.matchId : null });
+    await obs.noteCoverage(await obs.status(), false);
+  }));
+  handle('install-update', async () => {
+    if (!updates || !canUpdate() || installing) throw new Error('Wait until setup, recordings and uploads finish.');
+    installing = true;
+    progress = 'Downloading and verifying the update…';
+    await refresh();
+    try { await updates.install(); }
+    finally { installing = false; progress = null; }
+  });
   handle('stop-local', () => operation(async () => {
-    const answer = await dialog.showMessageBox(window, { type: 'warning', message: 'Stop broadcasting from this Mac?', detail: 'This stops the live video and local recording. The match clock and scoring continue.', buttons: ['Keep broadcasting', 'Stop video and recording'], cancelId: 0, defaultId: 0 });
+    const answer = await dialog.showMessageBox(window, { type: 'warning', message: 'Stop video on this laptop?', detail: 'This stops the live video and local recording. The match clock and scoring continue.', buttons: ['Keep broadcasting', 'Stop video and recording'], cancelId: 0, defaultId: 0 });
     if (answer.response === 1) {
       const wasTest = Boolean(obs.getState().testStream);
       await obs.stopCurrent();
@@ -330,20 +462,21 @@ app.whenReady().then(async () => {
   });
   window.on('close', event => {
     if (quitting) return;
-    if (latest.status?.streaming || latest.status?.recording || latest.outputUncertain || operationBusy) {
+    if (outputsBusy() || operationBusy || agent.busy) {
       event.preventDefault();
       void dialog.showMessageBox(window, { type: 'warning', message: 'Keep Fieldrush open during the match.', detail: 'Stop the video and recording before closing the app. You can minimize this window.', buttons: ['Keep open'] });
     }
   });
   app.on('before-quit', event => {
-    if (!quitting && (latest.status?.streaming || latest.status?.recording || latest.outputUncertain || operationBusy)) {
+    if (!quitting && (outputsBusy() || operationBusy || agent.busy)) {
       event.preventDefault(); window.show();
       void dialog.showMessageBox(window, { message: 'Stop the stream and recording before quitting Fieldrush.', buttons: ['Keep open'] });
-    } else { quitting = true; agent.stop(); clearInterval(refreshTimer); }
+    } else { quitting = true; agent.stop(); queue.abort?.abort(); clearInterval(refreshTimer); clearInterval(linkTimer); }
   });
   await window.loadURL(appOrigin + '/');
   await refresh();
-  refreshTimer = setInterval(() => void refresh(), 2_000);
+  refreshTimer = setInterval(() => void background().catch(error => { stateError = safeMessage(error); }), 2_000);
+  linkTimer = setInterval(() => void pollLink(), 3_000);
   // OBS is connected only by an explicit user action. Merely opening the app
   // never switches scenes, accesses a camera, records, or starts a broadcast.
   if (store.value.pairing) agent.start();

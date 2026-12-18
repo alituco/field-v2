@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { RefereeFixture } from "@/lib/types";
+import { BroadcastLink } from "./broadcast-link";
 import styles from "./broadcaster-laptop-panel.module.css";
 
 type PairedLaptop = {
@@ -16,6 +17,8 @@ type PairedLaptop = {
   revokedAt?: string | null;
   reservationActive?: boolean;
   testCleanupPending?: boolean;
+  replacementPending?: boolean;
+  checks?: Record<string, number | string | boolean> | null;
 };
 
 type PairingCode = { code: string; expiresAt: string };
@@ -27,7 +30,7 @@ export function BroadcasterLaptopPanel({
   canAdminister = false,
   onDeviceChanged,
 }: {
-  fixture: Pick<RefereeFixture, "id" | "matchKind" | "status">;
+  fixture: Pick<RefereeFixture, "id" | "matchKind" | "status" | "venue" | "matchDate" | "timeSlot">;
   accessToken: string;
   streamActive: boolean;
   canAdminister?: boolean;
@@ -37,6 +40,7 @@ export function BroadcasterLaptopPanel({
   const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [loading, setLoading] = useState(true);
   const [action, setAction] = useState<"pair" | "disconnect" | null>(null);
+  const [replacement, setReplacement] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [confirmForce, setConfirmForce] = useState(false);
   const [forceConfirmation, setForceConfirmation] = useState("");
@@ -60,9 +64,9 @@ export function BroadcasterLaptopPanel({
         headers: { authorization: `Bearer ${accessToken}` }, cache: "no-store", signal,
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Could not check the paired Mac.");
+      if (!response.ok) throw new Error(payload.error ?? "Could not check the paired laptop.");
       if (!("device" in payload) || (payload.device !== null && !isPairedLaptop(payload.device))) {
-        throw new Error("Could not check the paired Mac. Try again.");
+        throw new Error("Could not check the paired laptop. Try again.");
       }
       if (signal.aborted || !mounted.current || version !== requestVersion.current) return;
       const nextDevice = (payload.device as PairedLaptop | null) ?? unfinishedCleanup.current;
@@ -78,7 +82,7 @@ export function BroadcasterLaptopPanel({
       previousDevice.current = nextDevice?.deviceKey ?? null;
     } catch (loadError) {
       if (!signal.aborted && mounted.current && version === requestVersion.current) {
-        setStatusError(loadError instanceof Error ? loadError.message : "Could not check the paired Mac.");
+        setStatusError(loadError instanceof Error ? loadError.message : "Could not check the paired laptop.");
       }
     } finally {
       if (!signal.aborted && mounted.current && version === requestVersion.current) setLoading(false);
@@ -131,8 +135,13 @@ export function BroadcasterLaptopPanel({
     }
   }
 
-  async function disconnect(force = false) {
-    if (!device || (force ? !canAdminister || forceConfirmation !== "DISCONNECT" : streamActive || device.obsStreaming || device.revokedAt || device.testCleanupPending)) return;
+  const paired = useCallback(() => {
+    void load(new AbortController().signal);
+    onDeviceChanged();
+  }, [load, onDeviceChanged]);
+
+  async function disconnect(force = false, replace = false) {
+    if (!device || (replace ? replacement !== device.deviceKey : force ? !canAdminister || forceConfirmation !== "DISCONNECT" : streamActive || device.obsStreaming || device.revokedAt || device.testCleanupPending)) return;
     mutationInFlight.current = true;
     requestVersion.current++;
     setAction("disconnect");
@@ -141,12 +150,13 @@ export function BroadcasterLaptopPanel({
       const response = await fetch("/api/referee/broadcast-pairing", {
         method: "DELETE",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceKey: device.deviceKey, ...(force ? { force: true } : {}) }),
+        body: JSON.stringify({ deviceKey: device.deviceKey, ...(replace ? { replace: true, matchId: fixture.id, matchKind: fixture.matchKind } : force ? { force: true } : {}) }),
       });
       const payload = await response.json();
-      if (!response.ok || payload.ok !== true) throw new Error(payload.error ?? "Could not disconnect this Mac.");
+      if (!response.ok || payload.ok !== true) throw new Error(payload.error ?? "Could not disconnect this laptop.");
       if (!mounted.current) return;
       setDevice(null);
+      setReplacement(null);
       previousDevice.current = null;
       unfinishedCleanup.current = null;
       setConfirmDisconnect(false);
@@ -156,7 +166,7 @@ export function BroadcasterLaptopPanel({
       onDeviceChanged();
     } catch (disconnectError) {
       if (force) unfinishedCleanup.current = device;
-      if (mounted.current) setError(disconnectError instanceof Error ? disconnectError.message : "Could not disconnect this Mac.");
+      if (mounted.current) setError(disconnectError instanceof Error ? disconnectError.message : "Could not disconnect this laptop.");
     } finally {
       mutationInFlight.current = false;
       if (mounted.current) setAction(null);
@@ -169,7 +179,7 @@ export function BroadcasterLaptopPanel({
       await navigator.clipboard.writeText(pairing.code);
       if (mounted.current) setCopied(true);
     } catch {
-      if (mounted.current) setError("Copy is unavailable here. Enter the code shown above on your Mac.");
+      if (mounted.current) setError("Copy is unavailable here. Enter the code shown above on your laptop.");
     }
   }
 
@@ -183,8 +193,8 @@ export function BroadcasterLaptopPanel({
     <section className={styles.panel} aria-label="Broadcast laptop">
       <div className={styles.heading}>
         <span className={styles.laptopIcon} aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 16V5h14v11M2 19h20M4 16h16l2 3H2z" /></svg></span>
-        <div><h3>{device ? device.displayName : "Connect your Mac"}</h3>
-          <p>{loading ? "Checking your laptop…" : device ? (device.revokedAt || unfinishedCleanup.current ? "Disconnect cleanup needs attention" : statusError ? "Connection status unavailable" : device.obsStreaming ? "Streaming this match" : isOnline ? (device.obsConnected ? "Laptop connected · OBS ready" : "Open OBS on this Mac") : "Laptop offline") : "Osmo camera · USB-C · Fieldrush Broadcaster"}</p>
+        <div><h3>{device ? device.displayName : "Connect your laptop"}</h3>
+          <p>{loading ? "Checking your laptop…" : device ? (device.revokedAt || unfinishedCleanup.current ? "Disconnect cleanup needs attention" : statusError ? "Connection status unavailable" : device.obsStreaming ? "Streaming this match" : isOnline ? (device.obsConnected ? "Laptop connected · OBS ready" : "Open OBS on this laptop") : "Laptop offline") : "Osmo camera · USB-C · Fieldrush Broadcaster"}</p>
         </div>
         {device ? <span className={`${styles.statusDot} ${isOnline && !statusError ? styles.online : ""}`} aria-hidden="true" /> : null}
       </div>
@@ -193,36 +203,57 @@ export function BroadcasterLaptopPanel({
 
       {!loading && !statusError && !device ? (
         closedMatch ? <p className={styles.hint}>Laptop pairing is closed for this match. Choose an upcoming match to set up your camera.</p> : <>
-          <p className={styles.hint}>Open Fieldrush Broadcaster on the Mac beside your pitch. Select Production or Staging to match this site, then enter a pairing code for this match.</p>
+          <p className={styles.hint}>Open Fieldrush Broadcaster on your Mac or Windows laptop. Scan its QR code or enter a pairing code for this game.</p>
+          <BroadcastLink matchKind={fixture.matchKind} matchId={fixture.id} accessToken={accessToken} onPaired={paired} />
           {pairing ? <div className={styles.codePanel}>
-            <span className={styles.eyebrow}>Enter this on your Mac</span>
+            <span className={styles.eyebrow}>Enter this on your laptop</span>
             <strong className={`${styles.code} ${secondsLeft === 0 ? styles.expired : ""}`}>{pairing.code}</strong>
             <span className={styles.codeExpiry}>{secondsLeft > 0 ? `Expires in ${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")} · one use only` : "This code has expired. Get a new code to connect."}</span>
-            {secondsLeft > 0 ? <button className="ghost-button compact-button" onClick={() => void copyCode()} type="button">{copied ? "Code copied" : "Copy code"}</button> : <button className="primary-button" disabled={action !== null} onClick={() => void generateCode()} type="button">{action === "pair" ? "Creating code…" : "Get new code"}</button>}
-          </div> : <button className="primary-button" disabled={action !== null} onClick={() => void generateCode()} type="button">{action === "pair" ? "Creating code…" : "Create pairing code"}</button>}
-          <p className={styles.hint}>Pairing is for this match and lasts up to 24 hours. Use a fresh code for the next match or when handing over a shared Mac.</p>
+            {secondsLeft > 0 ? <button className="ghost-button compact-button" onClick={() => void copyCode()} type="button">{copied ? "Code copied" : "Copy code"}</button> : <button className="ghost-button" disabled={action !== null} onClick={() => void generateCode()} type="button">{action === "pair" ? "Creating code…" : "Get new code"}</button>}
+          </div> : <button className="ghost-button" disabled={action !== null} onClick={() => void generateCode()} type="button">{action === "pair" ? "Creating code…" : "Create pairing code"}</button>}
+          <p className={styles.hint}>Pairing is for this match and lasts up to 24 hours. Use a fresh code for the next match or when handing over a shared laptop.</p>
         </>
       ) : null}
 
       {device ? <>
-        <p className={styles.hint}>Check the camera preview and field sound on the Mac before starting. Keep it plugged into power with the lid open.</p>
-        {!canDisconnect ? <p className={styles.hint}>{device.revokedAt ? "This Mac has lost access. An administrator must finish disabling its stream before another laptop can use the pitch." : device.testCleanupPending ? "A private stream test is still active or needs cleanup. Finish it on the Mac before disconnecting, or ask an administrator to release it." : "Stop the stream before disconnecting or switching laptops."}</p> : null}
+        <p className={styles.hint}>Check the camera preview and field sound on the laptop before starting. Keep it plugged into power with the lid open.</p>
+        {isOnline && device.checks && Object.keys(device.checks).length > 0 && <div className={styles.checks}>
+          <strong>{device.checks.offlineRecording ? "Recording locally" : device.checks.reconnecting ? "Reconnecting" :
+            device.checks.recording ? "Local backup recording" : "Equipment checks"}</strong>
+          <span>{["cameraAvailable", "microphoneAvailable"].map((key, i) =>
+            (i ? "Audio " : "Camera ") + (device.checks?.[key] === true ? "ready" : device.checks?.[key] === false ? "missing" : "unknown")).join(" · ")}</span>
+          {typeof device.checks.freeBytes === "number" && <span>{(device.checks.freeBytes / 1e9).toFixed(1)} GB free</span>}
+          {["lastLocalTest","lastStreamTest"].map((key, i) => <span key={key}>{i ? "Private stream" : "Recording"} · {typeof device.checks?.[key] === "string"
+            ? new Date(String(device.checks[key])).toLocaleString() : "Not checked"}</span>)}
+        </div>}
+        {!closedMatch && (replacement === device.deviceKey ? <div className={styles.confirm} role="group" aria-label="Replace laptop">
+          <strong>Replace {device.displayName}?</strong>
+          <p>{fixture.venue} · {fixture.matchDate} · {fixture.timeSlot}</p>
+          <p>This stops the old stream and removes access. Score and clock stay unchanged. Keep the old recording for review, then pair the new laptop.</p>
+          <div className={styles.actions}>
+            <button type="button" className="ghost-button" disabled={!!action} onClick={() => setReplacement(null)}>Cancel</button>
+            <button type="button" className="danger-button" disabled={!!action || !!statusError} onClick={() => void disconnect(false, true)}>Confirm replacement</button>
+          </div>
+        </div> : <button type="button" className="ghost-button" disabled={!!action || !!statusError}
+          onClick={() => { setConfirmDisconnect(false); setConfirmForce(false); setReplacement(device.deviceKey); }}>
+          {device.replacementPending ? "Retry replacement" : "Replace laptop"}</button>)}
+        {!canDisconnect ? <p className={styles.hint}>{device.revokedAt ? "This laptop has lost access. Finish cleanup before using another laptop." : device.testCleanupPending ? "A private stream test is still active or needs cleanup. Finish it on the laptop before disconnecting, or ask an administrator to release it." : "Stop the stream before disconnecting or switching laptops."}</p> : null}
         {confirmDisconnect ? <div className={styles.confirm} role="group" aria-label="Confirm laptop disconnection">
-          <strong>Disconnect this Mac?</strong>
-          <p>You will need a new pairing code to control this match from the laptop again. Your saved camera settings and local recordings stay on the Mac.</p>
+          <strong>Disconnect this laptop?</strong>
+          <p>You will need a new pairing code to control this match from the laptop again. Your saved camera settings and local recordings stay on the laptop.</p>
           <div className={styles.actions}><button className="ghost-button" disabled={action !== null} onClick={() => setConfirmDisconnect(false)} type="button">Keep connected</button>
-            <button className="danger-button" disabled={action !== null || !canDisconnect || Boolean(statusError)} onClick={() => void disconnect()} type="button">{action === "disconnect" ? "Disconnecting…" : "Disconnect Mac"}</button></div>
-        </div> : <button className="ghost-button compact-button" disabled={!canDisconnect || action !== null || Boolean(statusError)} onClick={() => setConfirmDisconnect(true)} type="button">Disconnect Mac</button>}
-        {forceNeeded && !confirmForce ? <button className={`ghost-button compact-button ${styles.forceButton}`} disabled={action !== null} onClick={() => { setConfirmDisconnect(false); setConfirmForce(true); setForceConfirmation(""); }} type="button">{device.revokedAt || unfinishedCleanup.current ? "Retry disconnect cleanup" : "Force disconnect Mac"}</button> : null}
+            <button className="danger-button" disabled={action !== null || !canDisconnect || Boolean(statusError)} onClick={() => void disconnect()} type="button">{action === "disconnect" ? "Disconnecting…" : "Disconnect laptop"}</button></div>
+        </div> : <button className="ghost-button compact-button" disabled={!canDisconnect || action !== null || Boolean(statusError)} onClick={() => setConfirmDisconnect(true)} type="button">Disconnect laptop</button>}
+        {forceNeeded && !device.replacementPending && !confirmForce ? <button className={`ghost-button compact-button ${styles.forceButton}`} disabled={action !== null} onClick={() => { setConfirmDisconnect(false); setConfirmForce(true); setForceConfirmation(""); }} type="button">{device.revokedAt || unfinishedCleanup.current ? "Retry disconnect cleanup" : "Force disconnect laptop"}</button> : null}
         {confirmForce && canAdminister ? <div className={styles.confirm} role="group" aria-label="Confirm forced laptop disconnection">
-          <span className={styles.eyebrow}>Admin action</span><h4>Force disconnect this Mac?</h4>
-          <p>The Mac loses access immediately and its live stream is disabled. The pitch stays reserved until cleanup succeeds. Check any recording on the Mac afterward. The match clock and scoring are unchanged.</p>
+          <span className={styles.eyebrow}>Admin action</span><h4>Force disconnect this laptop?</h4>
+          <p>The laptop loses access immediately and its live stream is disabled. The pitch stays reserved until cleanup succeeds. Check any recording on the laptop afterward. The match clock and scoring are unchanged.</p>
           <label className={styles.forceLabel}>Type DISCONNECT to confirm<input className="input" autoComplete="off" value={forceConfirmation} disabled={action !== null} onChange={event => setForceConfirmation(event.target.value)} /></label>
           <div className={styles.actions}><button className="ghost-button" disabled={action !== null} onClick={() => { setConfirmForce(false); setForceConfirmation(""); }} type="button">Cancel</button><button className="danger-button" disabled={action !== null || forceConfirmation !== "DISCONNECT"} onClick={() => void disconnect(true)} type="button">{action === "disconnect" ? "Disconnecting…" : "Force disconnect"}</button></div>
         </div> : null}
       </> : null}
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
-      <a className={styles.guideLink} href="/broadcast/setup" target="_blank" rel="noopener noreferrer">Mac and USB-C setup guide <span aria-hidden="true">↗</span></a>
+      <a className={styles.guideLink} href="/broadcast/setup" target="_blank" rel="noopener noreferrer">Mac and Windows setup guide <span aria-hidden="true">↗</span></a>
     </section>
   );
 }

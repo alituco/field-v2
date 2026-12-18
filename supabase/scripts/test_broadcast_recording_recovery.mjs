@@ -1,5 +1,6 @@
 // Execute recovery transactions against disposable local PostgreSQL (PGlite).
 // No provider API, shared database, account or recording is touched.
+import { createBroadcastFixture } from "./broadcast_recording_fixture.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -14,23 +15,7 @@ const value = async (sql,args=[]) => (await query(sql,args)).rows[0]?.value;
 const check = (condition,message) => { assert.ok(condition,message); checks++; };
 async function rejects(sql,args,pattern) { await assert.rejects(query(sql,args),pattern); checks++; }
 try {
-  await db.exec(`
-    create role anon; create role authenticated; create role service_role;
-    create table profiles(id uuid primary key);
-    create table referee_profiles(profile_id uuid primary key references profiles,display_name text,phone text,role text,is_active boolean);
-    create table clans(id uuid primary key,name text);
-    create table fixtures(id uuid primary key,status text,venue text,home_clan_id uuid,away_clan_id uuid,video_url text);
-    create table open_queue_games(id uuid primary key,status text,venue text,starts_at timestamptz,video_url text);
-    create table fixture_referee_assignments(fixture_id uuid,referee_id uuid);
-    create table open_queue_referee_assignments(game_id uuid,referee_id uuid);
-    create table broadcast_devices(device_key text primary key,display_name text,status text default 'OFFLINE',obs_connected boolean default false,obs_streaming boolean default false,current_fixture_id uuid,current_open_queue_game_id uuid,last_seen_at timestamptz,error_message text,metadata jsonb);
-    create table fixture_broadcasts(fixture_id uuid primary key,status text,stream_requested_at timestamptz,stream_started_at timestamptz,stream_stopped_at timestamptz,recording_ready_at timestamptz,replay_hls_url text,active_video_id text,error_message text,live_input_id text);
-    create table open_queue_broadcasts(game_id uuid primary key,status text,stream_requested_at timestamptz,stream_started_at timestamptz,stream_stopped_at timestamptz,recording_ready_at timestamptz,replay_hls_url text,active_video_id text,error_message text,live_input_id text);
-    create table broadcast_commands(id uuid primary key default gen_random_uuid(),fixture_id uuid,open_queue_game_id uuid,device_key text,action text,requested_by uuid,status text default 'PENDING',completed_at timestamptz,error_message text);
-    create table fixture_events(fixture_id uuid,event_type text,created_at timestamptz);
-    create table open_queue_events(game_id uuid,event_type text,occurred_at timestamptz);
-  `);
-  for (const name of ["20261018000100_paired_broadcast_devices.sql","20261018000200_broadcast_recording_recovery.sql"]) await db.exec(await readFile(new URL(`../migrations/${name}`,import.meta.url),"utf8"));
+  await createBroadcastFixture(db, { legacy: true });
   const ref = randomUUID(), other = randomUUID();
   for (const id of [ref,other]) {
     await query("insert into profiles values($1)",[id]);

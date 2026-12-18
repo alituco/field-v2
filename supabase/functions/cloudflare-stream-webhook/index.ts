@@ -1,10 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.86.0";
-import { syncFinishedRecording } from "./replay.ts";
+import { privateUploadUpdate, syncFinishedRecording } from "./replay.ts";
 
 type CloudflareVideoPayload = {
   uid?: unknown;
   created?: unknown;
   readyToStream?: unknown;
+  requireSignedURLs?: unknown;
+  duration?: unknown;
   status?: {
     state?: unknown;
     errorReasonText?: unknown;
@@ -63,6 +65,26 @@ Deno.serve(async (request) => {
   const admin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+
+  // Route every known local upload away from normal live-input publication,
+  // even after approval. Late errors must leave the approved replay intact.
+  const upload = await admin.from("broadcast_recording_recoveries")
+    .select("id,status").eq("provider_video_id", videoId).maybeSingle();
+  if (upload.error) {
+    return json({ error: "Could not check recording ownership." }, 500);
+  }
+  if (upload.data) {
+    const changes = privateUploadUpdate(upload.data.status, payload);
+    if (changes) {
+      const saved = await admin.from("broadcast_recording_recoveries")
+        .update(changes).eq("id", upload.data.id)
+        .eq("provider_video_id", videoId).eq("status", "UPLOADING");
+      if (saved.error) {
+        return json({ error: "Could not save recording status." }, 500);
+      }
+    }
+    return json({ received: true, ignored: !changes });
+  }
 
   const fixtureByVideo = await admin
     .from("fixture_broadcasts")

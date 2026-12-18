@@ -1,0 +1,79 @@
+.inboxButton, .primary, .dialog button, .actions button, .actions a, .monitor nav a, .row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: 1px solid var(--fieldrush-green-border);
+  border-radius: 10px;
+  color: var(--fieldrush-forest-dark);
+  background: var(--fieldrush-green-soft);
+  font: inherit;
+  font-weight: 750;
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+  text-decoration: none;
+}
+.inboxButton { margin-left: auto; flex-shrink: 0; }
+.inboxButton b { border-radius: 12px; color: white; padding: 2px 7px; background: var(--fieldrush-forest); }
+.primary { background: var(--fieldrush-forest); color: white; }
+.form, .form label, .message, .card, .list { display: grid; gap: 10px; }
+.form { font-size: 13px; padding-block: 10px; }
+.form label { font-weight: 700; gap: 6px; }
+.form input:not([type=checkbox]), .form select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+.form label.check { display: flex; align-items: flex-start; gap: 8px; font-weight: 550; line-height: 1.45; }
+.form .check input { min-width: 17px; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--green); }
+.form button:disabled, .dialog button:disabled, .monitor button:disabled { opacity: .55; cursor: default; }
+.dialog {
+  width: min(480px,calc(100vw - 24px));
+  max-height: min(85dvh,810px);
+  background: var(--fieldrush-surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 0 18px 18px;
+  margin: auto;
+  font-size: 14px;
+  line-height: 1.4;
+  overscroll-behavior: contain;
+}
+.dialog::backdrop { background: rgb(16 37 25 / 45%); }
+.inboxHeading, .row, .actions, .monitor nav { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.inboxHeading, .row { justify-content: space-between; }
+.inboxHeading { position: sticky; top: 0; padding-block: 14px; background: var(--fieldrush-surface); }
+.dialog h2, .dialog h3, .monitor h1, .monitor h2, .monitor h3, .monitor p, .form p { margin: 0; }
+.dialog h3 { margin-block: 12px; }
+.message { border-block-start: 1px solid var(--line); padding-block: 12px; gap: 6px; overflow-wrap: anywhere; }
+.message small, .monitor small, .form p { color: var(--muted); }
+.dialog summary, .monitor summary { padding-block: 10px; font-weight: 750; cursor: pointer; }
+.preferences { margin-block: 8px; border-block: 1px solid var(--line); }
+.error, .form .error { color: var(--fieldrush-danger); font-weight: 700; }
+.monitor { width: min(1160px,100%); margin-inline: auto; padding: 24px clamp(12px,3vw,32px) 72px; color: var(--ink); line-height: 1.45; font-size: 14px; }
+.monitor h1 { font-size: clamp(24px,5vw,34px); letter-spacing: -.04em; }
+.monitor nav { margin-bottom: 20px; }
+.monitor small { font-size: 12px; }
+.monitor h2 { font-size: 18px; }
+.monitor h3 { font-size: 15px; }
+.monitor details { border-bottom: 1px solid var(--line); padding-block: 6px; }
+.monitor details p { padding-block: 6px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,405px),1fr)); gap: 16px; margin-block: 20px; }
+.card { min-width: 0; align-content: start; padding: 16px; border: 1px solid var(--line); background: var(--fieldrush-surface); border-radius: 16px; overflow-wrap: anywhere; }
+.urgent { border-color: var(--fieldrush-danger); }
+.score { color: var(--fieldrush-forest-dark); font-size: 17px; font-weight: 750; }
+.issue { padding: 9px; background: var(--fieldrush-soft); border-radius: 9px; }
+.facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-block: 6px; }
+.facts dt { color: var(--muted); font-size: 12px; font-weight: 650; }
+.facts dd { margin: 0; font-weight: 700; }
+.preview { border: 0; width: 100%; aspect-ratio: 16 / 9; }
+.list { gap: 6px; padding-bottom: 12px; }
+.list p { border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }

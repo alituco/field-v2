@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { adminGameStartTimestamp } from "@/lib/admin-game-time";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 
+import { StaffAssignment } from "@/components/staff-assignment";
 import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { isStaffBrowserSession, STAFF_SIGN_IN_REQUIRED } from "@/lib/staff-browser-session";
 import type {
@@ -677,33 +678,6 @@ export default function AdminPage() {
     }
   }
 
-  async function assignReferee(
-    fixture: RefereeFixture,
-    refereeId: string,
-  ) {
-    setSubmitting(`assign-${fixture.matchKind}-${fixture.id}`);
-    setError(null);
-    try {
-      await fetchJson("/api/referee/assignments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({
-          fixtureId: fixture.id,
-          matchKind: fixture.matchKind,
-          refereeId: refereeId || null,
-        }),
-      });
-      setNotice(refereeId ? "Referee assigned." : "Game is now unassigned.");
-      await loadGames();
-      return true;
-    } catch (assignError) {
-      setError(errorMessage(assignError, "Could not update the referee assignment."));
-      return false;
-    } finally {
-      setSubmitting(null);
-    }
-  }
-
   async function createReferee(input: { displayName: string; email: string }) {
     setSubmitting("create-referee");
     setError(null);
@@ -1011,6 +985,8 @@ export default function AdminPage() {
         </header>
 
         <div className="admin-mobile-nav" role="navigation">
+          <button type="button" onClick={() => window.location.assign("/admin/monitor")}><AdminIcon name="live" /><span>Live monitor</span></button>
+          <button type="button" onClick={() => window.location.assign("/admin/recordings")}><AdminIcon name="replay" /><span>Recordings</span></button>
           {adminNavItems.map((item) => (
             <button
               className={section === item.id ? "active" : ""}
@@ -1061,7 +1037,7 @@ export default function AdminPage() {
               assignments={assignments}
               games={games}
               submitting={submitting}
-              onAssignReferee={assignReferee}
+              onAssignmentSaved={async (notice) => { setNotice(notice); await loadGames(); }}
               onCancel={(fixture) => setGameDialog({ kind: "cancel", fixture })}
               onCreateSoloGame={() => void startSoloGame()}
               onCreateReferee={createReferee}
@@ -1322,6 +1298,8 @@ function AdminSidebar({
       </a>
       <div className="admin-sidebar-label">Workspace</div>
       <nav className="admin-sidebar-nav">
+        <button type="button" onClick={() => window.location.assign("/admin/monitor")}><AdminIcon name="live" /><span>Live monitor</span></button>
+        <button type="button" onClick={() => window.location.assign("/admin/recordings")}><AdminIcon name="replay" /><span>Recordings</span></button>
         {adminNavItems.map((item) => {
           const badge = item.id === "reports"
             ? counts.reports
@@ -1864,7 +1842,7 @@ function GamesSection({
   assignments,
   games,
   submitting,
-  onAssignReferee,
+  onAssignmentSaved,
   onCancel,
   onCreateSoloGame,
   onCreateReferee,
@@ -1875,7 +1853,7 @@ function GamesSection({
   assignments: RefereeAssignmentsResponse;
   games: RefereeFixture[];
   submitting: string | null;
-  onAssignReferee: (fixture: RefereeFixture, refereeId: string) => Promise<boolean>;
+  onAssignmentSaved: (notice: string) => Promise<void>;
   onCancel: (fixture: RefereeFixture) => void;
   onCreateSoloGame: () => void;
   onCreateReferee: (input: { displayName: string; email: string }) => Promise<boolean>;
@@ -2230,24 +2208,10 @@ function GamesSection({
               <div className="admin-detail-section-title">
                 <div><AdminIcon name="referee" /><span>Referee assignment</span></div>
               </div>
-              <label>
-                <span>Assigned official</span>
-                <select
-                  disabled={submitting !== null || active.status === "LIVE"}
-                  onChange={(event) => void onAssignReferee(active, event.target.value)}
-                  value={assignedRefereeId(assignments, active)}
-                >
-                  <option value="">Unassigned</option>
-                  {assignments.referees.map((referee) => (
-                    <option key={referee.profileId} value={referee.profileId}>
-                      {referee.displayName} · {referee.email ?? "Staff email setup required"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {active.status === "LIVE" ? (
-                <p className="admin-detail-hint">Live assignments are locked to avoid an accidental handoff.</p>
-              ) : null}
+              {assignments.fixtures.filter(game => game.matchKind === active.matchKind && game.id === active.id).map(game =>
+                <StaffAssignment key={game.id + ":" + game.revision} game={game} accessToken={accessToken}
+                  referees={assignments.referees} onSaved={onAssignmentSaved} />
+              )}
               <details className="admin-add-referee">
                 <summary>+ Add referee access</summary>
                 <form onSubmit={submitNewReferee}>

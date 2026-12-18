@@ -322,6 +322,12 @@ export type RefereeListItem = {
 };
 
 export type AssignableFixture = {
+  revision?: string | null;
+  cameraLabel?: string | null;
+  paired?: boolean;
+  timezone?: string;
+  fieldId?: string | null;
+  city?: string | null;
   matchKind: MatchKind;
   id: string;
   status: FixtureStatus;

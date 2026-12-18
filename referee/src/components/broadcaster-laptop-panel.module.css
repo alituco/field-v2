@@ -35,3 +35,6 @@
 .steps h2 { margin: 0 0 8px; font-size: 17px; }
 .steps p { margin: 0; color: var(--fieldrush-muted); font-size: 14px; line-height: 1.75; }
 .guideNote { padding: 20px; border-radius: 20px; background: var(--fieldrush-green-soft); color: var(--fieldrush-forest-dark); font-size: 14px; line-height: 1.75; }
+.scanner { display: grid; gap: 8px; margin: 12px 0; }
+.scanner video { width: 100%; max-height: 48vh; background: #12251d; border-radius: 14px; }
+.checks { display: grid; gap: 6px; font-size: 12px; padding: 14px; border-radius: 12px; background: var(--fieldrush-green-soft); line-height: 1.6; }

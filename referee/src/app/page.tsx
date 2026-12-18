@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { StaffInbox } from "@/components/staff-inbox";
 import { BroadcasterLaptopPanel } from "@/components/broadcaster-laptop-panel";
 
 import { RefereeSafetyPanel } from "@/components/referee-safety-panel";
@@ -385,6 +386,7 @@ export default function RefereePage() {
               <small>{me ? `Signed in as ${me.displayName}` : "Loading your games"}</small>
             </span>
           </div>
+          <StaffInbox accessToken={accessToken} onSelectGame={setActiveFixtureKey} refreshGames={loadGames} />
           <details className="referee-account-menu">
             <summary aria-label="Open account menu">
               {initials(me?.displayName ?? "Referee")}
@@ -497,6 +499,7 @@ function GamesView({
   const [eventDialog, setEventDialog] = useState<"goal" | "blue-card" | null>(
     null,
   );
+  const [showBroadcast, setShowBroadcast] = useState(false);
   const [view, setView] = useState<RefereeMatchView>("match");
   const [goalToRemove, setGoalToRemove] = useState<Goal | null>(null);
   const [goalRemovalReason, setGoalRemovalReason] = useState("");
@@ -504,7 +507,9 @@ function GamesView({
   useEffect(() => {
     setEventDialog(null);
     setGoalToRemove(null);
-    setView("match");
+    const linking = location.hash.startsWith("#link=");
+    setShowBroadcast(linking);
+    setView(linking ? "more" : "match");
   }, [activeFixture?.id, activeFixture?.matchKind, activeFixture?.operationalState]);
 
   if (isLoading && fixtures.length === 0) return <LoadingSkeleton label="Loading assigned games" layout="match" />;
@@ -635,6 +640,9 @@ function GamesView({
 
       {view === "match" ? (
         <div className="referee-view-panel referee-view-match">
+          <button type="button" className="ghost-button compact-button" onClick={() => { setShowBroadcast(true); setView("more"); }}>
+            Camera setup &amp; stream
+          </button>
       {highRiskCount > 0 ? (
         <button className="referee-context-alert" onClick={() => setView("more")} type="button">
           <span aria-hidden="true">!</span>
@@ -833,7 +841,7 @@ function GamesView({
             </section>
           ) : null}
 
-          <details className="panel referee-disclosure">
+          <details className="panel referee-disclosure" open={showBroadcast} onToggle={e => setShowBroadcast(e.currentTarget.open)}>
             <summary>
               <span className="disclosure-icon broadcast" aria-hidden="true">●</span>
               <span>

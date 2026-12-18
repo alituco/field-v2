@@ -42,17 +42,22 @@ type CreateLiveInputOptions = {
   fixtureId?: string;
   openQueueGameId?: string;
   name: string;
+  attempt: string;
 };
 
 export async function createCloudflareLiveInput({
   fixtureId,
   openQueueGameId,
   name,
+  attempt,
 }: CreateLiveInputOptions) {
   return cloudflareRequest<CloudflareLiveInput>("/stream/live_inputs", {
     method: "POST",
+    headers: { "Idempotency-Key": attempt },
     body: JSON.stringify({
+      enabled: false,
       meta: {
+        attempt,
         name,
         ...(fixtureId ? { fixture_id: fixtureId } : {}),
         ...(openQueueGameId ? { open_queue_game_id: openQueueGameId } : {}),
@@ -85,7 +90,18 @@ export function setCloudflareLiveInputEnabled(
   );
 }
 
-export async function getCloudflareLifecycle(inputId: string) {
+const lifecycleChecks = new Map<string, { until: number; response: Promise<CloudflareLifecycle> }>();
+export function getCloudflareLifecycle(inputId: string) {
+  const now = Date.now();
+  for (const [id, check] of lifecycleChecks) if (check.until <= now) lifecycleChecks.delete(id);
+  const cached = lifecycleChecks.get(inputId);
+  if (cached) return cached.response;
+  const response = fetchLifecycle(inputId);
+  lifecycleChecks.set(inputId, { until: now + 3000, response });
+  return response;
+}
+
+async function fetchLifecycle(inputId: string) {
   const response = await fetch(
     `${cloudflarePlaybackBaseUrl()}/${encodeURIComponent(inputId)}/lifecycle`,
     { cache: "no-store" },
@@ -138,6 +154,7 @@ async function cloudflareRequest<T>(path: string, init: RequestInit = {}) {
   const response = await fetch(
     `https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`,
     {
+      signal: AbortSignal.timeout(8_000),
       ...init,
       headers: {
         Authorization: `Bearer ${apiToken}`,

@@ -94,14 +94,14 @@ test("a newly connected laptop replaces the one-use code and refreshes stream re
 
 test("disconnecting a shared Mac requires confirmation and only revokes that laptop", async ({ page }) => {
   const { state, panel } = await setup(page, { paired: true });
-  await panel.getByRole("button", { name: "Disconnect Mac" }).click();
+  await panel.getByRole("button", { name: "Disconnect laptop" }).click();
   expect(state.writes).toEqual([]);
   const confirmation = panel.getByRole("group", { name: "Confirm laptop disconnection" });
-  await expect(confirmation).toContainText("local recordings stay on the Mac");
+  await expect(confirmation).toContainText("local recordings stay on the laptop");
   await confirmation.getByRole("button", { name: "Keep connected" }).click();
   expect(state.writes).toEqual([]);
-  await panel.getByRole("button", { name: "Disconnect Mac" }).click();
-  await confirmation.getByRole("button", { name: "Disconnect Mac" }).click();
+  await panel.getByRole("button", { name: "Disconnect laptop" }).click();
+  await confirmation.getByRole("button", { name: "Disconnect laptop" }).click();
   await expect(panel.getByRole("button", { name: "Create pairing code" })).toBeVisible();
   expect(state.writes).toEqual([{ path: "/api/referee/broadcast-pairing", method: "DELETE", body: { deviceKey } }]);
   await expect(page.getByRole("button", { name: "Start Stream", exact: true })).toBeDisabled();
@@ -109,17 +109,17 @@ test("disconnecting a shared Mac requires confirmation and only revokes that lap
 
 test("a live stream blocks laptop handover and keeps stop-stream available", async ({ page }) => {
   const { state, panel } = await setup(page, { paired: true, streaming: true });
-  await expect(panel.getByRole("button", { name: "Disconnect Mac" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Disconnect laptop" })).toBeDisabled();
   await expect(panel.getByText("Stop the stream before disconnecting or switching laptops.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop Stream" })).toBeEnabled();
-  await expect(panel.getByRole("button", { name: "Force disconnect Mac" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Force disconnect laptop" })).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });
 
 test("only admins can force disconnect an active Mac after typing confirmation", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { state, panel } = await setup(page, { paired: true, streaming: true, admin: true });
-  await panel.getByRole("button", { name: "Force disconnect Mac" }).click();
+  await panel.getByRole("button", { name: "Force disconnect laptop" }).click();
   const confirmation = panel.getByRole("group", { name: "Confirm forced laptop disconnection" });
   await expect(confirmation.getByRole("button", { name: "Force disconnect", exact: true })).toBeDisabled();
   await confirmation.getByLabel("Type DISCONNECT to confirm").fill("disconnect");
@@ -137,8 +137,8 @@ test("a pending private test prevents ordinary handover and offers admin cleanup
   const { state, panel } = await setup(page, { paired: true, testCleanupPending: true, admin: true });
   await expect(page.getByRole("button", { name: "Start Stream", exact: true })).toBeDisabled();
   await expect(panel.getByText(/A private stream test is still active or needs cleanup/)).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Disconnect Mac", exact: true })).toBeDisabled();
-  await panel.getByRole("button", { name: "Force disconnect Mac" }).click();
+  await expect(panel.getByRole("button", { name: "Disconnect laptop", exact: true })).toBeDisabled();
+  await panel.getByRole("button", { name: "Force disconnect laptop" }).click();
   await panel.getByLabel("Type DISCONNECT to confirm").fill("DISCONNECT");
   await panel.getByRole("button", { name: "Force disconnect", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Create pairing code" })).toBeVisible();
@@ -147,7 +147,7 @@ test("a pending private test prevents ordinary handover and offers admin cleanup
 
 test("failed forced cleanup stays visible and can be retried even after access was revoked", async ({ page }) => {
   const { state, panel } = await setup(page, { paired: true, streaming: true, admin: true, rejectForceOnce: true, hideAfterForceFailure: true });
-  await panel.getByRole("button", { name: "Force disconnect Mac" }).click();
+  await panel.getByRole("button", { name: "Force disconnect laptop" }).click();
   const confirmation = panel.getByRole("group", { name: "Confirm forced laptop disconnection" });
   await confirmation.getByLabel("Type DISCONNECT to confirm").fill("DISCONNECT");
   await confirmation.getByRole("button", { name: "Force disconnect", exact: true }).click();
@@ -164,7 +164,7 @@ test("failed forced cleanup stays visible and can be retried even after access w
 test("an admin can resume cleanup for a revoked laptop returned after reload", async ({ page }) => {
   const { state, panel } = await setup(page, { paired: true, revoked: true, admin: true });
   await expect(panel.getByText("Disconnect cleanup needs attention")).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Disconnect Mac", exact: true })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Disconnect laptop", exact: true })).toBeDisabled();
   await panel.getByRole("button", { name: "Retry disconnect cleanup" }).click();
   await panel.getByLabel("Type DISCONNECT to confirm").fill("DISCONNECT");
   await panel.getByRole("button", { name: "Force disconnect", exact: true }).click();
@@ -174,8 +174,8 @@ test("an admin can resume cleanup for a revoked laptop returned after reload", a
 
 test("a server-side disconnect refusal retains the paired Mac and explains the conflict", async ({ page }) => {
   const { panel } = await setup(page, { paired: true, rejectDisconnect: true });
-  await panel.getByRole("button", { name: "Disconnect Mac" }).click();
-  await panel.getByRole("group", { name: "Confirm laptop disconnection" }).getByRole("button", { name: "Disconnect Mac" }).click();
+  await panel.getByRole("button", { name: "Disconnect laptop" }).click();
+  await panel.getByRole("group", { name: "Confirm laptop disconnection" }).getByRole("button", { name: "Disconnect laptop" }).click();
   await expect(panel.getByRole("alert")).toHaveText("Stop the stream before disconnecting this laptop.");
   await expect(panel.getByRole("heading", { name: "Pitch-side Mac" })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Create pairing code" })).toHaveCount(0);
@@ -214,4 +214,28 @@ test("the setup guide is accessible before an assignment and does not promise an
   await expect(page.getByRole("heading", { name: "Connect your Osmo by USB-C" })).toBeVisible();
   await expect(page.getByText(/Your Osmo model must support webcam mode/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Download/ })).toHaveCount(0);
+});
+
+test("assigned referee confirms replacement against the selected game without changing its clock", async ({ page }) => {
+  const { state, panel } = await setup(page, { paired: true, streaming: true, status: "LIVE" });
+  await panel.getByRole("button", { name: "Replace laptop" }).click();
+  await expect(panel.getByRole("group", { name: "Replace laptop" })).toContainText("Phoenix pitch");
+  expect(state.writes).toEqual([]);
+  await panel.getByRole("button", { name: "Confirm replacement" }).click();
+  await expect(panel.getByRole("button", { name: "Scan laptop QR code" })).toBeVisible();
+  expect(state.writes).toEqual([{ path: "/api/referee/broadcast-pairing", method: "DELETE",
+    body: { deviceKey, matchKind: "SOLO", matchId, replace: true } }]);
+});
+
+test("denied camera access leaves pairing code and game controls available", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "mediaDevices", {
+    value: { getUserMedia: async () => { throw new Error("Denied"); } },
+  }));
+  const { panel } = await setup(page);
+  await panel.getByRole("button", { name: "Scan laptop QR code" }).click();
+  await expect(panel.getByRole("alert")).toContainText("Camera unavailable.");
+  await panel.getByRole("button", { name: "Create pairing code" }).click();
+  await expect(panel.getByText(code, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Match", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Camera setup/ })).toBeVisible();
 });
