@@ -172,6 +172,21 @@ begin
       perform public.ensure_match_attendance_records('SOLO',game);
       update public.match_attendance_records set checked_in_at=clock_timestamp(),check_in_timing='EARLY'
         where open_queue_game_id=game;
+      -- Exchange a DEF for an ATT and both keepers at each playable size.
+      -- At 11v11 move all 22 at once, exercising the maximum request size.
+      select jsonb_object_agg(profile_id,jsonb_build_object(
+          'booking_id',id,'role',role,'team',team,'checked_in',true)),
+        jsonb_agg(jsonb_build_object('profile_id',profile_id,
+          'to_team',case team when 'WHITE' then 'BLACK' else 'WHITE' end,'consented',true))
+          filter(where side_size=11 or role='GK' or (slot_number=1 and
+            ((team='WHITE' and role='DEF') or (team='BLACK' and role='ATT'))))
+        into snapshot,events from (select *,row_number() over(partition by team,role order by id) slot_number
+          from public.open_queue_bookings where game_id=game and status='CONFIRMED') b;
+      response:=public.referee_swap_season_zero_match(admin_id,game,gen_random_uuid(),events,'Balance teams',snapshot);
+      perform pg_temp.minimum_expect(jsonb_array_length(response->'moves')=case when side_size=11 then 22 else 4 end
+        and (select bool_and(b.team=m->>'to_team' and b.role=snapshot->(b.profile_id::text)->>'role')
+          from jsonb_array_elements(events) m join public.open_queue_bookings b on b.profile_id=(m->>'profile_id')::uuid
+          where b.game_id=game),'batched swaps preserve every booked role '||side_size);
       select jsonb_agg(profile_id) into participants from public.open_queue_bookings where game_id=game;
       response:=public.referee_season_zero_action(admin_id,game,gen_random_uuid(),0,
         jsonb_build_object('action','START','participant_ids',participants));

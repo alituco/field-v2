@@ -44,7 +44,7 @@ async function auth(page: Page) {
   await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({ access_token: "ui-test-token", refresh_token: "ui-test-refresh", token_type: "bearer", expires_at: 4102444800, user: { id: "00000000-0000-4000-8000-000000000001", aud: "authenticated", app_metadata: { fieldrush_account_type: "staff" } } })), `fieldrush-staff-${project}-auth-v1`);
   await page.route("**/*.supabase.co/**", route => route.fulfill({ json: {} }));
 }
-async function referee(page: Page, options: { reject?: boolean; started?: boolean; unassigned?: number; stale?: boolean; invalidateAssignment?: boolean; live?: boolean; legacy?: boolean; minimum?: number; players?: number } = {}) {
+async function referee(page: Page, options: { reject?: boolean; started?: boolean; unassigned?: number; stale?: boolean; invalidateAssignment?: boolean; live?: boolean; legacy?: boolean; minimum?: number; players?: number; swaps?: "attendance" | "party" | "split" } = {}) {
   await auth(page);
   const writes: Record<string, unknown>[] = [];
   const game = fixture(options.started);
@@ -72,6 +72,22 @@ async function referee(page: Page, options: { reject?: boolean; started?: boolea
     game.clock = { status: "PAUSED", startedAt: null, accumulatedSeconds: 300, durationSeconds: 3600 };
   }
   if (options.legacy) game.ratingPolicyId = "legacy";
+  if (options.swaps) {
+    const names = ["Hamad", "Omar", "Faisal", "Yusuf", "Ali", "Sami", "Nasser", "Rami", "Salman", "Khalid", "Zaid", "Isa", "Tariq", "Adam"];
+    const ratings = [1120, 1184, 1020, 1030, 1150, 1080, 1046, 1060, 1090, 1010, 1044, 1050, 1040, 1056];
+    game.players = names.map((name, i) => ({
+      ...game.players[0], id: name.toLowerCase(), displayName: name, clanId: i < 7 ? "WHITE" : "BLACK",
+      role: i % 7 === 0 ? "GK" : i % 7 <= 2 ? "DEF" : "ATT", currentSr: ratings[i],
+      partyId: (options.swaps === "party" && [1, 2].includes(i)) || (options.swaps === "split" && [1, 10].includes(i)) ? "together" : null,
+    }));
+    game.reliabilityContext.players = game.players.map((player, i) => ({
+      ...game.reliabilityContext.players[0], profileId: player.id, displayName: player.displayName,
+      side: player.clanId, role: player.role, isCheckedIn: options.swaps === "party" || ![1, 5].includes(i),
+    }));
+    game.reliabilityContext.checkedInCount = options.swaps === "party" ? 14 : 12;
+    game.reliabilityContext.expectedCount = 14;
+  }
+  game.players = game.players.map(player => ({ ...player, bookingId: "booking-" + player.id }));
   await page.route("**/api/referee/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (route.request().method() === "POST") {
@@ -305,21 +321,24 @@ test("configured two-player rosters can be assigned while the game is still OPEN
 
 test("pre-kickoff multi-player move requires consent and reason, then refreshes assignments", async ({ page }) => {
   const writes = await referee(page);
-  const panel = page.getByRole("region", { name: "Rebalance assigned teams" });
-  await panel.getByRole("button", { name: "Review team moves" }).click();
-  await panel.getByLabel("Team for White Player").selectOption("BLACK");
-  await panel.getByLabel("Team for Black Player").selectOption("WHITE");
-  await panel.getByLabel("Reason for team changes").fill(reason);
+  const panel = await swapDialog(page);
+  await panel.getByRole("button", { name: /^White Player,/ }).click();
+  await panel.getByRole("button", { name: /^Black Player,/ }).click();
+  await panel.getByRole("button", { name: "Review 1 swap" }).click();
+  await panel.getByLabel("Reason").selectOption("Player request");
+  await panel.getByLabel("Notes").fill(reason);
   await expect(panel.getByRole("button", { name: "Save team changes" })).toBeDisabled();
   await panel.getByLabel(/White Player agreed to move/).check();
   await panel.getByLabel(/Black Player agreed to move/).check();
   await panel.getByRole("button", { name: "Save team changes" }).click();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0]).toMatchObject({ action: "rebalance", reason, moves: [{ profile_id: "white-player", to_team: "BLACK", consented: true }, { profile_id: "black-player", to_team: "WHITE", consented: true }] });
+  expect(writes[0]).toMatchObject({ action: "rebalance", reason: "Player request — " + reason, moves: [
+    { profile_id: "white-player", to_team: "BLACK", consented: true },
+    { profile_id: "black-player", to_team: "WHITE", consented: true },
+  ] });
   expect(writes[0].requestId).toMatch(/^[0-9a-f-]{36}$/);
-  await expect(panel.getByRole("form")).toHaveCount(0);
-  await panel.getByRole("button", { name: "Review team moves" }).click();
-  await expect(panel.getByLabel("Team for White Player")).toHaveValue("BLACK");
+  await expect(panel).toHaveCount(0);
+  await expect((await swapDialog(page)).getByRole("button", { name: /^White Player, Black,/ })).toBeVisible();
 });
 
 test("ten booked players can be assigned without starting a clock", async ({ page }) => {
@@ -327,7 +346,7 @@ test("ten booked players can be assigned without starting a clock", async ({ pag
   const panel = page.getByRole("region", { name: "Rebalance assigned teams" });
   await expect(panel.getByText(/10 booked players/)).toBeVisible();
   await panel.getByRole("button", { name: "Assign booked players to teams" }).click();
-  await expect(panel.getByRole("button", { name: "Review team moves" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Swap players" })).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toEqual({ action: "assign_teams", requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   await expect(page.getByRole("button", { name: "Start game", exact: true })).toBeVisible();
@@ -343,19 +362,20 @@ test("fewer than ten bookings cannot use initial assignment", async ({ page }) =
 
 test("stale roster keeps existing teams and assigns a new slot without invented move consent", async ({ page }) => {
   const writes = await referee(page, { stale: true });
-  const panel = page.getByRole("region", { name: "Rebalance assigned teams" });
-  await expect(panel.getByRole("button", { name: "Confirm roster without moving players" })).toBeEnabled();
-  await panel.getByRole("button", { name: "Review team moves" }).click();
-  await expect(panel.getByLabel("Team for White Player")).toHaveValue("WHITE");
+  const confirm = page.getByRole("button", { name: "Confirm roster without moving players" });
+  await expect(confirm).toBeEnabled();
+  const panel = await swapDialog(page);
+  await expect(panel.getByRole("button", { name: /^White Player, White,/ })).toBeVisible();
   await expect(panel.getByText(/Choose a team for every unassigned/)).toBeVisible();
-  await panel.getByLabel("Reason for team changes").fill(reason);
-  await expect(panel.getByRole("button", { name: "Save team changes" })).toBeDisabled();
-  await panel.getByLabel("Team for Other Player 8").selectOption("BLACK");
+  await expect(panel.getByRole("button", { name: "Review swaps" })).toBeDisabled();
+  await panel.getByRole("button", { name: "Assign Other Player 8 to Black" }).click();
+  await panel.getByRole("button", { name: "Review 1 move" }).click();
+  await panel.getByLabel("Reason").selectOption("Attendance change");
   await expect(panel.getByLabel(/Other Player 8 agreed to move/)).toHaveCount(0);
   await panel.getByRole("button", { name: "Save team changes" }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toMatchObject({ moves: [{ profile_id: "other-7", to_team: "BLACK", consented: false }] });
-  await expect(panel.getByRole("button", { name: "Confirm roster without moving players" })).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
 });
 
 test("a later invalidation can be confirmed again without remounting the panel", async ({ page }) => {
@@ -397,14 +417,16 @@ test("legacy injury evidence retains its original replacement and shorthanded co
 
 test("rebalance rejection keeps the draft and reuses the same request on retry", async ({ page }) => {
   const writes = await referee(page, { reject: true });
-  const panel = page.getByRole("region", { name: "Rebalance assigned teams" });
-  await panel.getByRole("button", { name: "Review team moves" }).click();
-  await panel.getByLabel("Team for White Player").selectOption("BLACK");
+  const panel = await swapDialog(page);
+  await panel.getByRole("button", { name: /^White Player,/ }).click();
+  await panel.getByRole("button", { name: /^Black Player,/ }).click();
+  await panel.getByRole("button", { name: "Review 1 swap" }).click();
   await panel.getByLabel(/White Player agreed to move/).check();
-  await panel.getByLabel("Reason for team changes").fill(reason);
+  await panel.getByLabel(/Black Player agreed to move/).check();
+  await panel.getByLabel("Reason").selectOption("Balance teams");
   await panel.getByRole("button", { name: "Save team changes" }).click();
-  await expect(panel.getByRole("alert")).toHaveText(/Accepted parties/);
-  await expect(panel.getByLabel("Reason for team changes")).toHaveValue(reason);
+  await expect(panel.getByRole("alert")).toContainText(/Accepted parties/);
+  await expect(panel.getByLabel("Reason")).toHaveValue("Balance teams");
   await panel.getByRole("button", { name: "Save team changes" }).click();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[0].requestId).toBe(writes[1].requestId);
@@ -483,5 +505,94 @@ test("finalized rating review disables cancellation and directs manual refund re
   await expect(panel.getByText(/A finalized game cannot be cancelled here/)).toContainText("manual refund review");
   await panel.getByLabel("Rating outcome").selectOption("unranked");
   await expect(panel.getByText(/No SR or counted-match credit/)).toBeVisible();
+  expect(writes).toHaveLength(0);
+});
+
+async function swapDialog(page: Page) {
+  await page.getByRole("region", { name: "Rebalance assigned teams" }).getByRole("button", { name: "Swap players" }).click();
+  return page.getByRole("dialog");
+}
+
+test("swaps across positions make 5v7 into 6v6 and only the present player consents", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const writes = await referee(page, { swaps: "attendance" });
+  const panel = await swapDialog(page);
+  const pick = (name: string) => panel.getByRole("button", { name: new RegExp("^" + name + ",") }).click();
+  await expect(panel.getByText("5/7 checked in")).toBeVisible();
+  await expect(panel.getByText("7/7 checked in")).toBeVisible();
+  await expect(panel.getByText("1,073")).toBeVisible();
+  await expect(panel.getByText("12/14 checked in")).toBeVisible();
+  await pick("Omar");
+  await expect(panel.getByText(/Move to Black/)).toHaveCount(0);
+  await pick("Rami");
+  await expect(panel.getByRole("alert")).toContainText("Keepers");
+  await pick("Zaid");
+  await expect(panel.getByText("6/7 checked in")).toHaveCount(2);
+  await expect(panel.getByText("1,068")).toBeVisible();
+  await expect(panel.getByText("1,051")).toBeVisible();
+  await pick("Ali");
+  await pick("Tariq");
+  await expect(panel.getByRole("button", { name: "Review 2 swaps" })).toBeEnabled();
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await panel.getByRole("button", { name: "Review 1 swap" }).click();
+  await expect(panel.getByRole("checkbox")).toHaveCount(1);
+  await panel.getByLabel("Reason").selectOption("Attendance change");
+  const save = panel.getByRole("button", { name: "Save team changes" });
+  await expect(save).toBeDisabled();
+  await panel.getByLabel("Zaid agreed to move").check();
+  await panel.getByRole("button", { name: "Edit" }).click();
+  await panel.getByRole("button", { name: "Review 1 swap" }).click();
+  expect(writes).toHaveLength(0);
+  await save.click();
+  await expect(panel).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    expectedRoster: { omar: { team: "WHITE", role: "DEF", checked_in: false, booking_id: "booking-omar" } },
+    moves: [{ profile_id: "omar", to_team: "BLACK", consented: false }, { profile_id: "zaid", to_team: "WHITE", consented: true }],
+  });
+  expect(Object.keys(writes[0].expectedRoster as object)).toHaveLength(14);
+});
+
+test("party swaps keep friends together and cancel without writing", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const writes = await referee(page, { swaps: "party" });
+  const panel = await swapDialog(page);
+  await panel.getByRole("button", { name: /^Omar,/ }).click();
+  await expect(panel.getByRole("button", { pressed: true })).toHaveCount(2);
+  await panel.getByRole("button", { name: /^Tariq,/ }).click();
+  await expect(panel.getByRole("status").filter({ hasText: "Select 1 more on Black" })).toBeVisible();
+  await panel.getByRole("button", { name: /^Isa,/ }).click();
+  await panel.getByRole("button", { name: "Review 2 swaps" }).click();
+  await expect(panel.getByRole("checkbox")).toHaveCount(4);
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await panel.getByRole("button", { name: "Close team changes" }).click();
+  await expect(panel).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});
+
+test("direct transfers are available for genuine vacancies on a partial game", async ({ page }) => {
+  const writes = await referee(page, { minimum: 2, players: 5 });
+  const panel = await swapDialog(page);
+  await panel.getByRole("button", { name: /^White Player,/ }).click();
+  await panel.getByRole("button", { name: "Move to Black" }).click();
+  await panel.getByRole("button", { name: "Review 1 move" }).click();
+  await panel.getByLabel("Reason").selectOption("Balance teams");
+  await panel.getByLabel(/White Player agreed/).check();
+  await panel.getByRole("button", { name: "Save team changes" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].moves).toEqual([{ profile_id: "white-player", to_team: "BLACK", consented: true }]);
+});
+
+test("a party accepted across already assigned sides can reunite before kickoff", async ({ page }) => {
+  const writes = await referee(page, { swaps: "split" });
+  const panel = await swapDialog(page);
+  await expect(panel.getByRole("alert")).toContainText("Omar, Zaid");
+  await panel.getByRole("button", { name: /^Omar,/ }).click();
+  await expect(panel.getByRole("button", { pressed: true })).toHaveCount(1);
+  await panel.getByRole("button", { name: /^Tariq,/ }).click();
+  await expect(panel.getByRole("button", { name: "Review 1 swap" })).toBeEnabled();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await expect(panel.getByRole("alert")).toContainText("Omar, Zaid");
   expect(writes).toHaveLength(0);
 });

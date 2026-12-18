@@ -55,6 +55,29 @@ executes the referee/admin workflow, verifies Postgres afterward, and cleans
 mutable test state. It is guarded for the exact Field Staging project and must
 not be pointed at production.
 
+## Swapping players before a Solo match
+
+Open the assigned game and choose **Swap players** before kickoff. Tap one
+outfielder on each team to swap them. Defenders and attackers can trade teams
+while keeping their booked positions. Goalkeepers can trade with each other.
+Selecting one member of an accepted party selects the whole group. Select
+enough players on the other side to exchange the groups.
+
+The team counts show check-ins against confirmed bookings. Average SR and
+the gap use checked-in players only. A player who hasn't arrived still holds
+a spot. For example, with five of seven present on White and seven of seven
+on Black, swap a missing White outfielder with a present Black outfielder to
+make six present on each side. If a side has an actual vacancy, a direct
+move is available when the final teams fit the game.
+
+Review the changes and confirm consent for each checked-in player changing
+teams. Choose a reason and add an optional note. **Save team changes** records
+the final changes together and queues team notices for players who move.
+If a roster change invalidated the previous assignment, saving publishes
+teams to everyone again.
+If a booking, team or check-in changed in the meantime, refresh the roster
+and review it again. Refreshing discards the old draft.
+
 ## Ending and reopening a Solo match
 
 Apply `20261023000100_referee_finish_and_reopen.sql` before deploying the updated
