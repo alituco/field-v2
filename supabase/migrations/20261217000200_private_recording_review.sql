@@ -168,7 +168,7 @@ returns void language plpgsql security definer set search_path='' as $$
 declare context jsonb;
 begin
   context:=public.broadcast_upload_session(credential_hash);
-  if video_id is null or upload_destination is null or video_id !~ '^[a-f0-9]{32}$' or upload_destination !~ '^https://upload\.videodelivery\.net/' then raise exception 'Invalid recording upload destination.'; end if;
+  if video_id is null or upload_destination is null or video_id !~ '^[a-f0-9]{32}$' or upload_destination !~ '^https://upload\.(videodelivery\.net|cloudflarestream\.com)/' then raise exception 'Invalid recording upload destination.'; end if;
   update public.broadcast_recording_recoveries set provider_video_id=video_id,upload_url=upload_destination,status='UPLOADING'
     where id=recovery_id and device_key=context->>'deviceKey' and status='PREPARING' and expires_at>now();
   if not found then raise exception 'This recovery upload is no longer available.'; end if;

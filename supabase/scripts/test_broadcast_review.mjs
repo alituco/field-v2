@@ -64,7 +64,7 @@ try {
     const first=await begin();
     assert.notEqual(first.id,expired.id);
     const store=async(attempt,video)=>{
-      await query("select store_broadcast_recovery_upload($1,$2,$3,'https://upload.videodelivery.net/private')",upload,attempt.id,video);
+      await query("select store_broadcast_recovery_upload($1,$2,$3,'https://upload.cloudflarestream.com/tus/private')",upload,attempt.id,video);
       assert.equal((await begin()).id,attempt.id);
       await query("update broadcast_recording_recoveries set status='PENDING_REVIEW',upload_url=null where id=$1",attempt.id);
     };

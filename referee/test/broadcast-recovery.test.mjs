@@ -216,12 +216,17 @@ test("Cloudflare creation uses TUS size and private metadata and keeps the API t
   const previous = keys.map(key => process.env[key]);
   keys.forEach((key,i) => process.env[key] = ["fake-account","private-api-token","example"][i]);
   t.after(() => keys.forEach((key,i) => { if(previous[i]===undefined)delete process.env[key];else process.env[key]=previous[i]; }));
-  let request;
-  t.mock.method(globalThis,"fetch",async (url,options) => { request={url,options}; return new Response(null,{status:201,headers:{location:"https://upload.videodelivery.net/one-use", "stream-media-id":uid}}); });
+  let request, location = "https://upload.cloudflarestream.com/tus/one-use";
+  t.mock.method(globalThis,"fetch",async (url,options) => { request={url,options}; return new Response(null,{status:201,headers:{location, "stream-media-id":uid}}); });
   const result = await cloudflareRecoveryProvider().create(input.fileName,input.size,new Date(Date.now()+3600000).toISOString());
   assert.match(request.url,/\/stream\?direct_user=true$/);
   assert.equal(request.options.headers["Tus-Resumable"],"1.0.0");
   assert.equal(request.options.headers["Upload-Length"],String(input.size));
   assert.match(request.options.headers["Upload-Metadata"],/,requiresignedurls$/);
   assert.equal(JSON.stringify(result).includes("private-api-token"),false);
+  assert.equal(result.uploadUrl, location);
+  for (location of ["https://upload.cloudflarestream.com.evil.test/tus/abc", "https://user@upload.cloudflarestream.com/tus/abc",
+    "https://upload.cloudflarestream.com:8080/tus/abc", "https://upload.cloudflarestream.com/tus/abc#x"]) {
+    await assert.rejects(cloudflareRecoveryProvider().create(input.fileName,input.size,new Date(Date.now()+3600000).toISOString()), /unsupported upload/);
+  }
 });

@@ -135,7 +135,8 @@ export function cloudflareRecoveryProvider(): RecoveryProvider {
       const uploadUrl = response.headers.get("location");
       if (!response.ok || !uid || !/^[a-f0-9]{32}$/.test(uid) || !uploadUrl) throw new Error("The video service could not prepare a recording upload.");
       const destination = new URL(uploadUrl);
-      if (destination.protocol !== "https:" || destination.hostname !== "upload.videodelivery.net" || destination.username || destination.password) throw new Error("The video service returned an unsupported upload destination.");
+      if (destination.protocol !== "https:" || !["upload.videodelivery.net", "upload.cloudflarestream.com"].includes(destination.hostname) ||
+          destination.username || destination.password || destination.port || destination.hash || destination.pathname === "/") throw new Error("The video service returned an unsupported upload destination.");
       return { uid, uploadUrl };
     },
     async video(uid) { return await request(`/${uid}`, {}, true) as RecoveryVideo | null; },
