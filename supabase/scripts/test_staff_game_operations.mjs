@@ -130,6 +130,15 @@ try {
   assert.equal((await inbox(ref)).shifts.length,0);
   await assert.rejects(query("select broadcast_match_context($1,'SOLO',$2)",ref,a),/not assigned/);
   await db.exec("update open_queue_broadcasts set stream_started_at=now()-interval '5 minutes' where status='LIVE'");
+  await query("update broadcast_devices set obs_streaming=true");
+  await query("update open_queue_broadcasts set status='STARTING' where game_id=$1",a);
+  await scan();
+  assert.equal(await value("select count(*)::int from fieldrush_private.ops_incidents where code='FEED' and notified_at is not null"),0);
+  await db.exec("update fieldrush_private.ops_incidents set opened_at=now()-interval '61 seconds' where code='FEED'");
+  await scan();
+  assert.equal(await value("select count(*)::int from fieldrush_private.ops_incidents where code='FEED' and notified_at is not null"),1);
+  await query("update open_queue_broadcasts set status='LIVE' where game_id=$1",a);
+  await scan();
   await query("update broadcast_devices set last_seen_at=now()-interval '61 seconds'");
   await scan(); await scan();
   let incident=(await monitor()).games.find(g=>g.id===a).issues[0];

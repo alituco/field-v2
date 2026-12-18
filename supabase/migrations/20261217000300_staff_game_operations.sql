@@ -545,7 +545,8 @@ begin
       if not fresh and greatest(live.last_seen_at,live.stream_requested_at,live.stream_started_at)<=now()-interval '60 seconds' then
         perform fieldrush_private.ops_issue(game,'SILENCE','Laptop stopped reporting');
         problems:=array_append(problems,'SILENCE');
-      elsif fresh and (not live.obs_streaming or live.metadata->>'reconnecting'='true' or live.stream_status='ERROR') then
+      elsif fresh and (not live.obs_streaming or live.metadata->>'reconnecting'='true'
+          or live.stream_status in ('STARTING','ERROR')) then
         perform fieldrush_private.ops_issue(game,'FEED','Live feed interrupted',true,interval '60 seconds');
         problems:=array_append(problems,'FEED');
       end if;
