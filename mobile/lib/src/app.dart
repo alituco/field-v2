@@ -4,9 +4,11 @@ import 'auth/auth_repository.dart';
 import 'auth/fieldrush_account.dart';
 import 'auth/fieldrush_account_gate.dart';
 import 'auth/fieldrush_account_repository.dart';
+import 'config/app_config.dart';
 import 'config/configuration_screen.dart';
 import 'home/navigation_profile_scope.dart';
 import 'notifications/fieldrush_push.dart';
+import 'updates/player_update_gate.dart';
 
 class FieldApp extends StatelessWidget {
   const FieldApp({
@@ -16,6 +18,7 @@ class FieldApp extends StatelessWidget {
     this.profileSwitcherEnabled = false,
     this.configurationError,
     this.environmentLabel,
+    this.updateEnvironment,
     this.accountRepository,
   });
 
@@ -24,10 +27,18 @@ class FieldApp extends StatelessWidget {
   final bool profileSwitcherEnabled;
   final String? configurationError;
   final String? environmentLabel;
+  final AppEnvironment? updateEnvironment;
   final FieldrushAccountRepository? accountRepository;
 
   @override
   Widget build(BuildContext context) {
+    return withPlayerUpdates(
+      environment: updateEnvironment,
+      child: _materialApp(),
+    );
+  }
+
+  Widget _materialApp() {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF0E7A4F),
       brightness: Brightness.light,
@@ -37,12 +48,15 @@ class FieldApp extends StatelessWidget {
       title: 'Fieldrush',
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
-        final content = _KeyboardDismissRegion(
-          child: hasSupabaseConfig
-              ? FieldNavigationProfileScope(
-                  child: child ?? const SizedBox.shrink(),
-                )
-              : child ?? const SizedBox.shrink(),
+        final content = PlayerUpdateGate.cover(
+          context,
+          _KeyboardDismissRegion(
+            child: hasSupabaseConfig
+                ? FieldNavigationProfileScope(
+                    child: child ?? const SizedBox.shrink(),
+                  )
+                : child ?? const SizedBox.shrink(),
+          ),
         );
         final label = environmentLabel;
         if (label == null) {

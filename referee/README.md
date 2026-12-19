@@ -55,6 +55,21 @@ executes the referee/admin workflow, verifies Postgres afterward, and cleans
 mutable test state. It is guarded for the exact Field Staging project and must
 not be pointed at production.
 
+## Player app updates
+
+Open **Admin → App updates** (`/admin/app-updates`) to set the iOS and Android
+policies independently. Both default to **Normal**. **Recommended** lets players
+postpone the update. **Mandatory** requires them to update before continuing.
+These controls apply only to builds with the update check, starting in 1.0.5.
+They cannot change the behavior of an installed 1.0.4 client.
+
+Set a three-part version such as `1.0.6`. Optionally enter the platform's
+build number to include earlier builds of that same version. Before making
+an update mandatory, verify that every affected player can obtain it in
+their region and confirm the exact target. Store links are built into the
+app. To stop prompting, choose **Normal** and save for the affected platform.
+If someone changed a policy during editing, reload it before trying again.
+
 ## Swapping players before a Solo match
 
 Open the assigned game and choose **Swap players** before kickoff. Tap one

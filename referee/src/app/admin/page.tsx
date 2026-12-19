@@ -36,6 +36,7 @@ import { GamePaymentSettingsPanel } from "./game-payment-settings";
 import { refundRetryNotice } from "@/lib/payment-refunds";
 import { FieldsPanel } from "./fields-panel";
 import { SchedulesPanel } from "./schedules-panel";
+import { AppUpdatesPanel } from "./app-updates-panel";
 import { CitiesPanel } from "./cities-panel";
 import { SeasonsPanel } from "./seasons-panel";
 import { ReferralsPanel } from "./referrals-panel";
@@ -59,6 +60,7 @@ type AdminSection =
   | "waitlist"
   | "people"
   | "staff"
+  | "app-updates"
   | "audit";
 type AdminGamesView = "SCHEDULED" | "FINAL";
 type AdminGamesDisplay = "LIST" | "CALENDAR";
@@ -312,6 +314,7 @@ export default function AdminPage() {
   const [schedulesRefreshKey, setSchedulesRefreshKey] = useState(0);
   const [scheduleAddedFieldId, setScheduleAddedFieldId] = useState<string | null>(null);
   const [fieldsRefreshKey, setFieldsRefreshKey] = useState(0);
+  const [updatesRefreshKey, setUpdatesRefreshKey] = useState(0);
   const [citiesRefreshKey, setCitiesRefreshKey] = useState(0);
   const [seasonsRefreshKey, setSeasonsRefreshKey] = useState(0);
   const [referralsRefreshKey, setReferralsRefreshKey] = useState(0);
@@ -515,6 +518,10 @@ export default function AdminPage() {
       setSection("schedules");
       return;
     }
+    if (window.location.pathname.startsWith("/admin/app-updates")) {
+      setSection("app-updates");
+      return;
+    }
     if (window.location.pathname.startsWith("/admin/cities")) {
       setSection("cities");
       return;
@@ -627,7 +634,7 @@ export default function AdminPage() {
     setAddingField(false);
     setReturnToSolo(false);
     setReturnToSchedules(false);
-    window.history.replaceState(null, "", ["fields", "schedules", "cities", "seasons"].includes(next) ? `/admin/${next}` : `/admin?section=${next}`);
+    window.history.replaceState(null, "", ["fields", "schedules", "cities", "seasons", "app-updates"].includes(next) ? `/admin/${next}` : `/admin?section=${next}`);
   }
 
   function addFieldForGame(draft?: SoloGameDraft) {
@@ -962,6 +969,8 @@ export default function AdminPage() {
                   setFieldsRefreshKey((value) => value + 1);
                 } else if (section === "schedules") {
                   setSchedulesRefreshKey((value) => value + 1);
+                } else if (section === "app-updates") {
+                  setUpdatesRefreshKey((value) => value + 1);
                 } else if (section === "cities") {
                   setCitiesRefreshKey((value) => value + 1);
                 } else if (section === "seasons") {
@@ -1046,6 +1055,9 @@ export default function AdminPage() {
                 setSoloGameDialog({ kind: "remove", fixture })
               }
             />
+          ) : section === "app-updates" ? (
+            me?.role === "admin" ? <AppUpdatesPanel key={`${me.profileId}-${updatesRefreshKey}`} accessToken={accessToken} />
+              : <p role="alert">An active admin account is required to manage app updates.</p>
           ) : section === "cities" ? (
             <CitiesPanel key={me?.profileId} adminId={me?.role === "admin" ? me.profileId : null} accessToken={accessToken} refreshKey={citiesRefreshKey} />
           ) : section === "seasons" ? (
@@ -1271,6 +1283,7 @@ const adminNavItems: Array<{
   { id: "waitlist", label: "Interest", shortLabel: "Interest", icon: "waitlist" },
   { id: "people", label: "Players & clans", shortLabel: "People", icon: "people" },
   { id: "staff", label: "Admins & referees", shortLabel: "Staff", icon: "referee" },
+  { id: "app-updates", label: "App updates", shortLabel: "Updates", icon: "phone" },
   { id: "audit", label: "Audit log", shortLabel: "Audit", icon: "audit" },
 ];
 
@@ -4462,10 +4475,11 @@ type AdminIconName =
   | "overview" | "games" | "policy" | "support" | "reports" | "waitlist" | "people" | "audit" | "referee"
   | "logout" | "refresh" | "alert" | "check" | "arrow" | "search"
   | "replay" | "external" | "edit" | "cancel" | "lock" | "dismiss"
-  | "close" | "live" | "shield" | "location";
+  | "close" | "live" | "shield" | "location" | "phone";
 
 function AdminIcon({ name }: { name: AdminIconName }) {
   const paths: Record<AdminIconName, React.ReactNode> = {
+    phone: <><rect x="5" y="2" width="14" height="20" rx="3" /><path d="M12 15V7m-3 3 3-3 3 3M11 18h2" /></>,
     location: <><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" /></>,
     overview: <><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z" /></>,
     games: <><path d="M5 5h14v14H5z" /><path d="M8 3v4M16 3v4M5 10h14" /></>,
@@ -4773,6 +4787,7 @@ function sectionTitle(section: AdminSection) {
     waitlist: "Interest",
     people: "Players & clans",
     staff: "Admins & referees",
+    "app-updates": "App updates",
     audit: "Audit log",
   }[section];
 }
@@ -4792,6 +4807,7 @@ function sectionSubtitle(section: AdminSection) {
     waitlist: "Review launch update signups and player applications in one place.",
     people: "Understand patterns before taking proportionate action.",
     staff: "Set up dedicated staff email accounts and control who can operate Field.",
+    "app-updates": "Choose when to prompt players to update Fieldrush on iOS and Android.",
     audit: "A permanent trail of sensitive admin decisions.",
   }[section];
 }

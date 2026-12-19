@@ -452,6 +452,11 @@ for (
           url.pathname === "/rest/v1/rpc/preview_open_queue_booking_cost" &&
           request.method === "POST"
         ) {
+          // Recovery on an older installation cannot lose an existing intent.
+          assert.equal(
+            request.headers.get("x-fieldrush-refund-terms"),
+            "regional-v1",
+          );
           assert.deepEqual(await request.json(), {
             game_id_to_book: fixture.payload.game_id,
             role_to_book: fixture.payload.role,
