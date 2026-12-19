@@ -1,0 +1,26 @@
+.panel { max-width: 1100px; }
+.panel p, .option small { margin: 0; color: var(--admin-muted); font-size: 13px; line-height: 1.55; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(370px, 100%), 1fr)); gap: 20px; margin-top: 22px; align-items: start; }
+.card { display: grid; gap: 20px; min-width: 0; padding: clamp(16px, 2vw, 26px); background: var(--fieldrush-surface); border: 1px solid var(--admin-border); border-radius: 22px; }
+.card header, .card footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.card h2 { margin: 0; font-size: 22px; letter-spacing: -.035em; }
+.badge { border-radius: 16px; padding: 7px 12px; font-weight: 750; font-size: 12px; background: var(--fieldrush-soft); color: var(--admin-muted); overflow-wrap: anywhere; }
+.badge[data-mode="recommended"] { background: var(--admin-green-pale); color: var(--admin-green); }
+.badge[data-mode="mandatory"] { background: #fff1e2; color: #8a4a12; }
+.card fieldset { display: grid; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.option, .confirm { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--admin-border); border-radius: 13px; font-size: 14px; cursor: pointer; }
+.option:has(:checked) { border-color: var(--admin-green); background: var(--admin-green-pale); }
+.option input, .confirm input { flex: none; margin: 0; width: 18px; height: 18px; accent-color: var(--admin-green); }
+.option small { display: block; margin-top: 3px; font-size: 12px; }
+.confirm { background: #fff6ea; border-color: #ecd6b7; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.targets { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.targets input { min-width: 0; font-size: 16px; }
+.card [role="alert"] { color: var(--admin-red); }
+.card [role="status"] { color: var(--admin-green); font-size: 13px; font-weight: 650; }
+.card footer { justify-content: flex-end; }
+@media (max-width: 380px) {
+  .card footer button { width: 100%; }
+}
+@media (max-width: 900px) {
+  .card :is(input, button) { scroll-margin-bottom: 100px; }
+}

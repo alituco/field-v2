@@ -791,6 +791,8 @@ jobs:
             supabase/scripts/verify_regional_cancellation_policies.sql \
             supabase/scripts/verify_bahrain_game_regions.sql \
             supabase/scripts/verify_signup_city.sql \
+            supabase/scripts/verify_player_update_policy.sql \
+            supabase/scripts/verify_legacy_refund_preview.sql \
             supabase/scripts/verify_solo_start_window.sql \
             supabase/scripts/verify_solo_minimum_streaming.sql; do
             docker exec -i supabase_db_field_v2 \

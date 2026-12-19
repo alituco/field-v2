@@ -8,6 +8,7 @@ import '../auth/fieldrush_auth_theme.dart';
 import '../core/user_facing_error.dart';
 import '../core/read_timeout.dart';
 import '../legal/fieldrush_policy_links.dart';
+import '../payments/checkout_activity.dart';
 import '../payments/fieldrush_embedded_payment.dart';
 import '../payments/payment_service.dart';
 import '../notifications/fieldrush_push.dart';
@@ -190,9 +191,13 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
     return null;
   }
 
+  // Includes the post-payment recovery, cancellation and refund screens.
+  late final VoidCallback _finishCheckout;
+
   @override
   void initState() {
     super.initState();
+    _finishCheckout = CheckoutActivity.begin();
     _load();
   }
 
@@ -203,6 +208,7 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
     _refundTimer?.cancel();
     _paymentSession?.removeListener(_paymentChanged);
     _paymentSession?.dispose();
+    _finishCheckout();
     super.dispose();
   }
 

@@ -37,7 +37,7 @@ import {
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+    "authorization, x-client-info, apikey, content-type, x-fieldrush-refund-terms, x-fieldrush-platform, x-fieldrush-version",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -85,7 +85,9 @@ function runtime(deadlineMs?: number): Runtime {
   };
 }
 
-async function context(request: Request): Promise<Context> {
+async function context(
+  request: Request,
+): Promise<Context & { body: Record<string, unknown> }> {
   const token = /^Bearer\s+(.+)$/i.exec(
     request.headers.get("Authorization") ?? "",
   )?.[1]?.trim();
@@ -95,13 +97,27 @@ async function context(request: Request): Promise<Context> {
   if (error || !data.user) {
     throw new PaymentError("Your session has expired. Sign in again.", 401);
   }
+  const body = object(await request.json().catch(() => null));
+  if (!body) throw new PaymentError("Invalid request body.", 400);
+  // An existing intent must stay recoverable on every client. Forward only
+  // the supported display capability for fresh quotes, never arbitrary headers.
+  const supportsTerms = text(body.action)?.toLowerCase() === "resume" ||
+    request.headers.get("x-fieldrush-refund-terms") === "regional-v1";
   return {
     ...services,
+    body,
     userId: data.user.id,
     authUser: data.user,
     user: createClient(services.url, services.anonKey, {
       auth: { autoRefreshToken: false, persistSession: false },
-      global: { headers: { Authorization: `Bearer ${token}` } },
+      global: {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(supportsTerms
+            ? { "x-fieldrush-refund-terms": "regional-v1" }
+            : {}),
+        },
+      },
     }),
   };
 }
@@ -114,9 +130,7 @@ export async function handlePayment(request: Request): Promise<Response> {
     return json({ error: "Method not allowed." }, 405);
   }
   try {
-    const ctx = await context(request);
-    const body = object(await request.json().catch(() => null));
-    if (!body) throw new PaymentError("Invalid request body.", 400);
+    const { body, ...ctx } = await context(request);
     switch (text(body.action)?.toLowerCase()) {
       case "prepare":
         return json(await prepareCheckout(ctx, body));

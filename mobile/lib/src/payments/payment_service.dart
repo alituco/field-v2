@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'checkout_activity.dart';
 import 'fieldrush_payment_appearance.dart';
 
 /// A completed sheet is only a payment signal. The server must verify Stripe
@@ -52,6 +53,7 @@ class PaymentService {
     final actor = _client?.auth.currentUser?.id ?? 'current-user';
     final key = '$actor:${purpose.code}:${jsonEncode(_sorted(payload))}';
     return _pending.putIfAbsent(key, () {
+      final finish = CheckoutActivity.begin();
       return _pay(
         purpose: purpose,
         payload: payload,
@@ -59,6 +61,7 @@ class PaymentService {
         resumeOnly: resumeOnly,
       ).whenComplete(() {
         _pending.remove(key);
+        finish();
       });
     });
   }
