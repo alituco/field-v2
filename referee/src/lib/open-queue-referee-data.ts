@@ -9,7 +9,7 @@ import type {
   Player,
   RefereeFixture,
 } from "./types";
-import { nullableSr, persistedOpenQueueTeam } from "./open-queue-ratings";
+import { nullableSr, persistedOpenQueueTeam, ratingTrackForBookedRole } from "./open-queue-ratings";
 import { loadMatchReliabilityContext } from "./match-reliability";
 import { soloScheduledDurationSeconds } from "./match-duration";
 import {
@@ -39,6 +39,8 @@ const gameSelect = `
   minimum_players,
   participation_rules_version,
   capacity,
+  defender_capacity,
+  attacker_capacity,
   status,
   operational_state,
   operational_state_updated_at,
@@ -132,18 +134,21 @@ export async function loadAdminOpenQueueGame(
 async function hydrateOpenQueueRows(
   db: SupabaseClient,
   rows: Record<string, unknown>[],
-  includeReliabilityContext: boolean,
+  assignedToReferee: boolean,
 ): Promise<RefereeFixture[]> {
   if (rows.length === 0) return [];
   const gameIds = rows.map((row) => String(row.id));
+  const swapGames = new Set(rows.filter((row) => assignedToReferee &&
+    row.rating_policy_id === "field-sr-season0-v2" &&
+    (row.status === "OPEN" || row.status === "FULL")).map((row) => String(row.id)));
 
   const [players, clocks, goals, events, blueCards, reliabilityContexts] = await Promise.all([
-    loadPlayers(db, gameIds),
+    loadPlayers(db, gameIds, swapGames),
     loadClocks(db, gameIds),
     loadGoals(db, gameIds),
     loadEvents(db, gameIds),
     loadBlueCards(db, gameIds),
-    includeReliabilityContext
+    assignedToReferee
       ? Promise.all(
           gameIds.map((gameId) =>
             loadMatchReliabilityContext(db, "SOLO", gameId)
@@ -176,6 +181,8 @@ async function hydrateOpenQueueRows(
       minimumPlayers: nullableNumber(row.minimum_players) ?? undefined,
       participationRulesVersion: nullableString(row.participation_rules_version) ?? undefined,
       capacity: nullableNumber(row.capacity) ?? undefined,
+      ...(swapGames.has(id) && typeof row.defender_capacity === "number" && typeof row.attacker_capacity === "number"
+        ? { outfieldSlots: { DEF: row.defender_capacity / 2, ATT: row.attacker_capacity / 2 } } : {}),
       id,
       status: String(row.status) as RefereeFixture["status"],
       operationalState: nullableString(row.operational_state),
@@ -222,6 +229,45 @@ type GamePlayer = Player & { gameId: string; played: boolean };
 async function loadPlayers(
   db: SupabaseClient,
   gameIds: string[],
+  swapGames: Set<string>,
+): Promise<GamePlayer[]> {
+  // Keep staff-only joins off the admin catalog and past games, even when the
+  // referee has both a long match history and an upcoming assignment.
+  const [regular, upcoming, memberships] = await Promise.all([
+    loadBookings(db, gameIds.filter((id) => !swapGames.has(id)), false),
+    loadBookings(db, [...swapGames], true),
+    loadRowsForIds([...swapGames], (ids, from, to) => db
+      .from("open_queue_party_members")
+      .select("game_id,profile_id,party_id,open_queue_parties!open_queue_party_members_party_game_fkey(status)")
+      .in("game_id", ids).eq("status", "ACCEPTED")
+      .order("id").range(from, to)),
+  ]);
+  // Match the swap writer's confirmed, accepted, active membership test. Send
+  // only an opaque grouping key within the roster, never private party IDs,
+  // invitations, owners or membership outside this game.
+  const byPlayer = new Map(upcoming.map((p) => [`${p.gameId}:${p.id}`, p]));
+  const groups = new Map<string, GamePlayer[]>();
+  for (const membership of memberships) {
+    if (asObject(membership.open_queue_parties).status !== "ACTIVE") continue;
+    const player = byPlayer.get(`${membership.game_id}:${membership.profile_id}`);
+    if (!player) continue;
+    const key = `${membership.game_id}:${membership.party_id}`;
+    const group = groups.get(key) ?? [];
+    group.push(player);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const partyKey = group.map((player) => player.id).sort()[0];
+    for (const player of group) player.partyId = partyKey;
+  }
+  return regular.concat(upcoming);
+}
+
+async function loadBookings(
+  db: SupabaseClient,
+  gameIds: string[],
+  includeSwapData: boolean,
 ): Promise<GamePlayer[]> {
   const data = await loadRowsForIds(gameIds, (ids, from, to) => db
     .from("open_queue_bookings")
@@ -233,11 +279,13 @@ async function loadPlayers(
       team,
       rating_at_team_assignment,
       played,
+      ${includeSwapData ? "match_attendance_records!match_attendance_records_booking_id_fkey(is_current,checked_in_at)," : ""}
       profiles!open_queue_bookings_profile_id_fkey(
         id,
         display_name,
         username,
         avatar_url
+        ${includeSwapData ? ",fieldrush_player_rating_tracks(rating_track,skill_rating)" : ""}
       )
     `)
     .in("game_id", ids)
@@ -245,11 +293,14 @@ async function loadPlayers(
     .order("booked_at").order("id")
     .range(from, to));
 
-  return (data ?? []).map((row) => {
+  return data.map((item) => {
+    const row = asObject(item);
     const profile = asObject(row.profiles);
     const persistedTeam = persistedOpenQueueTeam(row.team);
     return {
       id: String(row.profile_id),
+      bookingId: nullableString(row.id) ?? undefined,
+      ...(includeSwapData ? swapDetails(row, profile) : {}),
       gameId: String(row.game_id),
       played: row.played === true,
       clanId: persistedTeam ?? "UNASSIGNED",
@@ -260,6 +311,23 @@ async function loadPlayers(
       ratingAtTeamAssignment: nullableSr(row.rating_at_team_assignment),
     };
   });
+}
+
+function swapDetails(row: Record<string, unknown>, profile: Record<string, unknown>) {
+  // Select attendance via this booking, not the player, so a cancellation
+  // followed by a rebooking never inherits a previous check-in.
+  const records = row.match_attendance_records;
+  const attendance = asObject(Array.isArray(records) ? records.find(record => record?.is_current === true) : records);
+  const track = ratingTrackForBookedRole(row.role);
+  const ratings = profile.fieldrush_player_rating_tracks;
+  const rating = Array.isArray(ratings)
+    ? ratings.find((entry) => entry?.rating_track === track)
+    : null;
+  return {
+    isCheckedIn: attendance.is_current === true ? !!attendance.checked_in_at : undefined,
+    currentSr: nullableSr(rating?.skill_rating),
+    partyId: null,
+  };
 }
 
 async function loadClocks(db: SupabaseClient, gameIds: string[]) {

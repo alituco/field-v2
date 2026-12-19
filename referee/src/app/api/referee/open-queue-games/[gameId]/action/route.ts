@@ -26,6 +26,8 @@ type RouteContext = { params: Promise<{ gameId: string }> };
 
 type ActionBody = {
   action:
+    | "assign_teams"
+    | "rebalance"
     | "start"
     | "pause"
     | "resume"

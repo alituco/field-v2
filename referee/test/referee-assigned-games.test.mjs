@@ -43,9 +43,10 @@ function database(tables, failures = {}) {
     from(table) {
       const filters = [];
       const orders = [];
+      let select;
       let range = [0, 999]; // Match Supabase's default response cap.
       const chain = {
-        select() { return chain; },
+        select(columns) { select = columns; return chain; },
         eq(column, value) { filters.push((row) => row[column] === value); return chain; },
         in(column, values) { filters.push((row) => values.includes(row[column])); return chain; },
         is(column, value) { filters.push((row) => (row[column] ?? null) === value); return chain; },
@@ -63,7 +64,7 @@ function database(tables, failures = {}) {
           return { ...result, data: result.data?.[0] ?? null };
         },
         then(resolve, reject) {
-          calls.push({ table, range: [...range] });
+          calls.push({ table, range: [...range], select });
           const error = typeof failures[table] === "function"
             ? failures[table](range)
             : failures[table];
@@ -127,6 +128,133 @@ test("solo assignments include OPEN, FULL, old LIVE, FINAL and CANCELLED games o
   assert.equal(open.players[0].clanId, "UNASSIGNED");
   assert.equal(open.status, "OPEN");
   assert.equal(db.calls.filter((call) => call.table === "rpc:get_match_reliability_context").length, assigned.length);
+});
+
+const swapGame = (id, status = "FULL", capacity = 14) => ({
+  ...solo(id, status), capacity, rating_policy_id: "field-sr-season0-v2",
+});
+
+function booking(game, index) {
+  const sideSize = game.capacity / 2;
+  return {
+    id: `${game.id}-booking-${index}`, game_id: game.id, profile_id: `p${index}`,
+    status: "CONFIRMED", team: index < sideSize ? "WHITE" : "BLACK",
+    role: index % sideSize === 0 ? "GK" : index % sideSize < 3 ? "DEF" : "ATT",
+    rating_at_team_assignment: 1050,
+    profiles: { fieldrush_player_rating_tracks: [
+      { rating_track: "OUTFIELD", skill_rating: "1075" },
+      { rating_track: "GOALKEEPER", skill_rating: 1180 },
+    ] },
+    match_attendance_records: [{ is_current: false, checked_in_at: game.starts_at },
+      { is_current: true, checked_in_at: [1, 5].includes(index) ? null : game.starts_at }],
+  };
+}
+
+function membership(row, party, status = "ACCEPTED", partyStatus = "ACTIVE") {
+  return {
+    id: row.id, game_id: row.game_id, profile_id: row.profile_id,
+    party_id: party, status, open_queue_parties: { status: partyStatus },
+  };
+}
+
+test("assigned swap roster keeps all bookings, separates check-ins and uses the booked role's rating", async () => {
+  const game = swapGame("saar");
+  const rows = Array.from({ length: 14 }, (_, i) => booking(game, i));
+  const db = database({
+    open_queue_referee_assignments: assignments([game], "game_id"),
+    open_queue_games: [game],
+    open_queue_bookings: [...rows, { ...rows[1], id: "previous", status: "CANCELLED",
+      match_attendance_records: [{ is_current: false, checked_in_at: game.starts_at }] }],
+    open_queue_party_members: [
+      membership(rows[1], "private"), membership(rows[2], "private"),
+      membership(rows[3], "private", "INVITED"),
+      membership(rows[4], "old", "ACCEPTED", "DISBANDED"),
+      membership(rows[5], "old", "ACCEPTED", "DISBANDED"),
+      membership(rows[6], "single"), membership(booking(game, 100), "single"),
+    ],
+  });
+  const [{ players }] = await loadRefereeOpenQueueGames(db, REFEREE);
+  const player = (i) => players.find((p) => p.id === `p${i}`);
+  assert.equal(players.length, 14);
+  assert.equal(players.filter((p) => p.clanId === "WHITE" && p.isCheckedIn).length, 5);
+  assert.equal(players.filter((p) => p.clanId === "BLACK" && p.isCheckedIn).length, 7);
+  assert.equal(player(1).isCheckedIn, false);
+  assert.equal(player(1).bookingId, rows[1].id);
+  assert.equal(player(0).currentSr, 1180);
+  assert.equal(player(1).currentSr, 1075);
+  assert.equal(player(1).ratingAtTeamAssignment, 1050);
+  assert.ok(player(1).partyId);
+  assert.equal(player(1).partyId, player(2).partyId);
+  assert.equal(players.filter((p) => p.partyId).length, 2);
+  assert.doesNotMatch(JSON.stringify(players), /private|fieldrush_player_rating_tracks|checked_in_at/);
+  assert.match(db.calls.find((c) => c.table === "open_queue_bookings").select, /match_attendance_records_booking_id_fkey/);
+});
+
+test("unassigned players remain visible and a missing current record does not imply absence", async () => {
+  const game = swapGame("new-booking", "OPEN", 10);
+  const other = swapGame("other");
+  const pending = { ...booking(game, 1), team: null, rating_at_team_assignment: null,
+    match_attendance_records: [] };
+  const db = database({
+    open_queue_referee_assignments: assignments([game, other], "game_id"),
+    open_queue_games: [game, other],
+    open_queue_bookings: [pending, { ...booking(game, 2), profiles: {},
+      match_attendance_records: [{ is_current: false, checked_in_at: game.starts_at }] },
+      booking(other, 1), booking(other, 2)],
+    open_queue_party_members: [membership(booking(other, 1), "other-party"),
+      membership(booking(other, 2), "other-party")],
+  });
+  const results = await loadRefereeOpenQueueGames(db, REFEREE);
+  const { players } = results.find((row) => row.id === game.id);
+  assert.equal(players[0].clanId, "UNASSIGNED");
+  assert.equal(players[0].ratingAtTeamAssignment, null);
+  assert.equal(players[0].currentSr, 1075);
+  assert.equal(players[1].currentSr, null);
+  assert.ok(players.every((p) => p.isCheckedIn === undefined && p.partyId === null));
+  assert.ok(results.find((row) => row.id === other.id).players.every((p) => p.partyId));
+  assert.equal(db.calls.filter((c) => c.table === "open_queue_party_members").length, 1);
+});
+
+test("the admin catalog and out-of-scope referee games skip pre-kickoff joins", async () => {
+  const games = [swapGame("final", "FINAL"), swapGame("in-play", "LIVE")];
+  const all = [...games, swapGame("elsewhere")];
+  const db = database({
+    open_queue_games: all, open_queue_referee_assignments: assignments(games, "game_id"),
+    open_queue_bookings: all.map((game) => booking(game, 1)),
+  });
+  const assigned = await loadRefereeOpenQueueGames(db, REFEREE);
+  assert.equal(assigned.length, 2);
+  const catalog = await loadAdminOpenQueueGames(db);
+  assert.equal(catalog.length, 3);
+  for (const game of [...assigned, ...catalog]) {
+    assert.equal(game.players[0].bookingId, `${game.id}-booking-1`);
+    assert.equal("partyId" in game.players[0], false);
+    assert.equal("currentSr" in game.players[0], false);
+  }
+  assert.ok(!db.calls.some((c) => c.table === "open_queue_party_members"));
+  assert.ok(db.calls.filter((c) => c.table === "open_queue_bookings")
+    .every((c) => !/match_attendance_records|fieldrush_player_rating_tracks/.test(c.select)));
+});
+
+test("party membership paginates at 11v11 and a failed page cannot silently split a group", async () => {
+  const games = Array.from({ length: 50 }, (_, i) => swapGame(`pitch-${i}`, "FULL", 22));
+  const bookings = games.flatMap((game) => Array.from({ length: 22 }, (_, i) => booking(game, i)));
+  const tables = {
+    open_queue_games: games,
+    open_queue_referee_assignments: assignments(games, "game_id"),
+    open_queue_bookings: bookings,
+    open_queue_party_members: bookings.map((row, i) => membership(row, `pair-${Math.floor(i / 2)}`)),
+  };
+  const fixtures = await loadRefereeOpenQueueGames(database(tables), REFEREE);
+  assert.equal(fixtures.length, 50);
+  for (const { players } of fixtures) {
+    assert.equal(players.length, 22);
+    assert.ok(players.every((p) => p.partyId));
+    assert.equal(new Set(players.map((p) => p.partyId)).size, 11);
+  }
+  const error = { message: "Last page unavailable" };
+  const failing = database(tables, { open_queue_party_members: ([from]) => from === 1000 ? error : null });
+  await assert.rejects(loadRefereeOpenQueueGames(failing, REFEREE), (actual) => actual === error);
 });
 
 test("clan assignments include an OPEN match awaiting opposition, old LIVE, FINAL and CANCELLED matches", async () => {
