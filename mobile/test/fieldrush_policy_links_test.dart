@@ -82,14 +82,27 @@ void main() {
   testWidgets('refund notice states every cutoff and opens the refund policy', (
     tester,
   ) async {
-    await show(tester, const FieldrushRefundPolicyNotice());
+    await show(
+      tester,
+      const FieldrushRefundPolicyNotice(
+        policy: (
+          earlyHours: 12,
+          lateHours: 1.5,
+          earlyRefundBps: 10000,
+          lateRefundBps: 3750,
+          veryLateRefundBps: 250,
+        ),
+      ),
+    );
     final text = tester.widget<Text>(
       find.byKey(const Key('fieldrush-refund-policy-notice')),
     );
     expect(
       text.textSpan!.toPlainText(),
-      'Full refund 24+ hours before kickoff; 50% from 10 to under '
-      '24 hours; none under 10 hours. Refund policy',
+      'Match fee refund by time before kickoff\n'
+      '12 hours or more · 100%\n'
+      '1.5 hours to under 12 hours · 37.5%\n'
+      'Under 1.5 hours · 2.5%\nRefund policy',
     );
     expect(find.byType(Checkbox), findsNothing);
     await openLink(tester, 'Refund policy');

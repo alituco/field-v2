@@ -11,6 +11,10 @@ export type BroadcastAgentSession = {
   matchId: string;
   matchLabel: string;
   venue: string;
+  city?: string;
+  pitch?: string;
+  timezone?: string;
+  endsAt?: string | null;
   startsAt: string | null;
   expiresAt: string;
   ownerId: string;
@@ -74,6 +78,10 @@ export function publicBroadcastSession(session: BroadcastAgentSession) {
     matchId: session.matchId,
     matchLabel: session.matchLabel,
     venue: session.venue,
+    city: session.city,
+    pitch: session.pitch,
+    timezone: session.timezone,
+    endsAt: session.endsAt,
     startsAt: session.startsAt,
     expiresAt: session.expiresAt,
     refereeName: session.refereeName,
@@ -83,12 +91,12 @@ export function publicBroadcastSession(session: BroadcastAgentSession) {
 
 export async function getPairedBroadcastDevice(db: SupabaseClient, kind: BroadcastMatchKind, matchId: string) {
   const { data: credential, error } = await db.from("broadcast_device_credentials")
-    .select("device_key,expires_at,owner_profile_id,reservation_active,revoked_at,test_input_id")
+    .select("device_key,expires_at,owner_profile_id,reservation_active,revoked_at,test_input_id,replacement_pending")
     .eq("match_kind", kind)
     .eq(kind === "SOLO" ? "open_queue_game_id" : "fixture_id", matchId)
     // A revoked device with unresolved provider cleanup must remain visible so
     // an admin can retry. Never hide the held pitch just because auth is revoked.
-    .or("revoked_at.is.null,reservation_active.eq.true,test_input_id.not.is.null")
+    .or("revoked_at.is.null,reservation_active.eq.true,test_input_id.not.is.null,replacement_pending.eq.true")
     .order("reservation_active", { ascending: false }).order("test_input_id", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(1).maybeSingle();
@@ -109,7 +117,24 @@ export async function getPairedBroadcastDevice(db: SupabaseClient, kind: Broadca
     lastSeenAt: data.last_seen_at as string | null, errorMessage: data.error_message as string | null,
     expiresAt: String(credential.expires_at),
     revokedAt: credential.revoked_at as string | null,
+    replacementPending: credential.replacement_pending === true,
+    checks: expired || stale ? null : broadcastChecks(data.metadata),
     reservationActive: credential.reservation_active === true,
     testCleanupPending: credential.test_input_id != null,
   };
+}
+
+export function broadcastChecks(value: unknown) {
+  const result: Record<string, string | boolean | number> = {};
+  if (!value || typeof value !== "object") return result;
+  for (const [key, item] of Object.entries(value)) {
+    if (["recording", "offlineRecording", "cameraAvailable", "microphoneAvailable", "configured", "reconnecting",
+         "onBattery", "overlayReady", "powerConnected"].includes(key) && typeof item === "boolean") result[key] = item;
+    if (["freeBytes", "droppedFrames", "totalFrames", "minutesRemaining", "bitrateKbps"].includes(key) &&
+        Number.isSafeInteger(item) && item >= 0) result[key] = item;
+    if (["agentVersion", "platform"].includes(key) && typeof item === "string" && /^[a-zA-Z0-9._-]{1,40}$/.test(item)) result[key] = item;
+    if (["lastLocalTest", "lastStreamTest"].includes(key) && typeof item === "string" &&
+        Number.isFinite(Date.parse(item)) && Date.parse(item) <= Date.now() + 60_000) result[key] = new Date(item).toISOString();
+  }
+  return result;
 }

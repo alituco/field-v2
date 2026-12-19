@@ -276,6 +276,252 @@ void main() {
       .where((r) => r.url.path.endsWith('register_my_push_device'))
       .toList();
 
+  List<http.Request> optIns() => requests
+      .where((r) => r.url.path.endsWith('opt_in_signup_notifications'))
+      .toList();
+
+  int lastVersion() =>
+      jsonDecode(registrations().last.body)['binding_version_to_use'] as int;
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    test(
+      'cold $platform restart keeps the same opted-in owner’s queued pushes valid',
+      () async {
+        debugDefaultTargetPlatformOverride = platform;
+        final first = create();
+        await first.synchronizeForTesting();
+        final version = lastVersion();
+        final deletions = nativeDeletions.length + messaging.deletions;
+        first.dispose();
+        final restarted = create();
+        await restarted.synchronizeForTesting();
+        expect(restarted.phoneEnabled, isTrue);
+        expect(lastVersion(), version);
+        expect(nativeDeletions.length + messaging.deletions, deletions);
+        expect(registrations(), hasLength(2));
+        expect(messaging.permissionRequests, 0);
+        expect(
+          storage.getString('push.binding.active'),
+          isNot(contains('fixture-token')),
+        );
+      },
+    );
+  }
+
+  test(
+    'cold restart with revoked OS permission revokes the active version',
+    () async {
+      final first = create();
+      await first.synchronizeForTesting();
+      final registered = lastVersion();
+      first.dispose();
+      messaging.permission = AuthorizationStatus.denied;
+      final restarted = create();
+      await restarted.synchronizeForTesting();
+      expect(restarted.phoneEnabled, isFalse);
+      final revoked = requests.lastWhere(
+        (r) => r.url.path.endsWith('revoke_my_push_device'),
+      );
+      final tombstone =
+          jsonDecode(revoked.body)['binding_version_to_use'] as int;
+      expect(tombstone, greaterThan(registered));
+      restarted.dispose();
+      messaging.permission = AuthorizationStatus.authorized;
+      await create().synchronizeForTesting();
+      expect(lastVersion(), greaterThan(tombstone));
+    },
+  );
+
+  test(
+    'cold restart never restores another account’s binding or consent',
+    () async {
+      final first = create();
+      await first.synchronizeForTesting();
+      final registered = lastVersion();
+      first.dispose();
+      await client.auth.setInitialSession(jsonEncode(_session('user-b')));
+      final different = create();
+      await different.synchronizeForTesting();
+      expect(different.phoneEnabled, isFalse);
+      expect(storage.getString('push.binding.active'), isNull);
+      expect(registrations(), hasLength(1));
+      await different.enableOnThisPhone();
+      expect(lastVersion(), greaterThan(registered));
+    },
+  );
+
+  test('rejected old server version is rotated on the next retry', () async {
+    final first = create();
+    await first.synchronizeForTesting();
+    final registered = lastVersion();
+    first.dispose();
+    respond = (r) async => http.Response(
+      '{"message":"stale","code":"40001"}',
+      400,
+      headers: {'content-type': 'application/json'},
+    );
+    final restarted = create();
+    await expectLater(
+      restarted.synchronizeForTesting(),
+      throwsA(isA<PostgrestException>()),
+    );
+    expect(storage.getString('push.binding.active'), isNull);
+    respond = null;
+    await restarted.synchronizeForTesting();
+    expect(lastVersion(), greaterThan(registered));
+  });
+
+  for (final marketing in [false, true]) {
+    test(
+      'signup sends only chosen optional alerts, marketing $marketing',
+      () async {
+        await storage.remove('push.opted_in');
+        await storage.remove('push.opted_in.user_id');
+        respond = (request) async => http.Response(
+          request.url.path.endsWith('opt_in_signup_notifications')
+              ? jsonEncode({'notifications': jsonDecode(request.body)})
+              : 'null',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+        final controller = create();
+        final saved = await controller.answerSignupOffer(
+          'user-a',
+          allow: true,
+          extras: {
+            SignupAlert.openSpots,
+            SignupAlert.replaysReady,
+            if (marketing) SignupAlert.newsAndOffers,
+          },
+        );
+        expect(saved, isTrue);
+        expect(jsonDecode(optIns().single.body), {
+          'owner_id': 'user-a',
+          'open_spots': true,
+          'replays_ready': true,
+          'news_and_offers': marketing,
+        });
+        expect(
+          requests.where(
+            (r) => r.url.path.endsWith('update_my_notification_preferences'),
+          ),
+          isEmpty,
+        );
+      },
+    );
+  }
+
+  test(
+    'existing preferences take priority over a delayed signup offer',
+    () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      respond = (request) async => http.Response(
+        request.url.path.endsWith('opt_in_signup_notifications')
+            ? '{"notifications":{"news_and_offers":false}}'
+            : 'null',
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+      final saved = await create().answerSignupOffer(
+        'user-a',
+        allow: true,
+        extras: {SignupAlert.newsAndOffers},
+      );
+      expect(saved, isFalse);
+      expect(optIns(), hasLength(1));
+      expect(
+        requests.where(
+          (r) => r.url.path.endsWith('update_my_notification_preferences'),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'device permission alone does not opt into any optional category',
+    () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      expect(await create().answerSignupOffer('user-a', allow: true), isTrue);
+      expect(optIns(), isEmpty);
+    },
+  );
+
+  test(
+    'denied, skipped or wrong-owner signup cannot enroll in promotions',
+    () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      messaging.permission = AuthorizationStatus.denied;
+      final controller = create();
+      const extras = {SignupAlert.newsAndOffers};
+      await controller.answerSignupOffer('user-b', allow: true, extras: extras);
+      await controller.answerSignupOffer(
+        'user-a',
+        allow: false,
+        extras: extras,
+      );
+      await storage.remove('push.booking_prompt.user-a');
+      await controller.answerSignupOffer('user-a', allow: true, extras: extras);
+      expect(messaging.permissionRequests, 1);
+      expect(optIns(), isEmpty);
+    },
+  );
+
+  test(
+    'account change during signup permission cannot save optional choices',
+    () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      final permission = Completer<NotificationSettings>();
+      messaging.permissionHold = permission;
+      final controller = create();
+      final choice = controller.answerSignupOffer(
+        'user-a',
+        allow: true,
+        extras: {SignupAlert.newsAndOffers},
+      );
+      await settle();
+      await client.auth.setInitialSession(jsonEncode(_session('user-b')));
+      permission.complete(_Permission(AuthorizationStatus.authorized));
+      expect(await choice, isFalse);
+      expect(optIns(), isEmpty);
+      expect(registrations(), isEmpty);
+    },
+  );
+
+  test(
+    'optional choices failure does not undo granted phone permission',
+    () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      respond = (r) async => r.url.path.endsWith('opt_in_signup_notifications')
+          ? http.Response(
+              '{"message":"unavailable"}',
+              400,
+              headers: {'content-type': 'application/json'},
+            )
+          : http.Response(
+              'null',
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+      final controller = create();
+      expect(
+        await controller.answerSignupOffer(
+          'user-a',
+          allow: true,
+          extras: {SignupAlert.openSpots},
+        ),
+        isFalse,
+      );
+      expect(controller.phoneEnabled, isTrue);
+      expect(optIns(), hasLength(1));
+    },
+  );
+
   test('phone tap accepts only receipt ID and binds it to current account', () {
     const id = '20000000-0000-4000-8000-000000000099';
     create().openMessageForTesting(
@@ -342,6 +588,22 @@ void main() {
       expect(fieldrushActivityOpenRequested.value, isTrue);
     },
   );
+
+  for (final allow in [true, false]) {
+    test('signup choice $allow suppresses another prompt on booking', () async {
+      await storage.remove('push.opted_in');
+      await storage.remove('push.opted_in.user_id');
+      messaging.permission = AuthorizationStatus.denied;
+      final controller = create();
+      expect(controller.canOfferSignup('user-a'), isTrue);
+      expect(controller.canOfferSignup('user-b'), isFalse);
+      await controller.answerSignupOffer('user-a', allow: allow);
+      expect(controller.canOfferSignup('user-a'), isFalse);
+      await controller.offerAfterBooking();
+      expect(messaging.permissionRequests, allow ? 1 : 0);
+      expect(registrations(), isEmpty);
+    });
+  }
 
   test(
     'booking permission request is contextual and never repeats denial',

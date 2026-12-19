@@ -67,7 +67,7 @@ class FieldrushLeaderboardContent extends StatelessWidget {
     required this.onCollapse,
     this.track = RatingTrack.outfield,
     this.onTrack,
-    this.cityId = 'phoenix',
+    this.cityId,
     this.cities = const [FieldrushCity.phoenix],
     this.onCity,
     this.placementPlayers = const [],
@@ -115,14 +115,84 @@ class FieldrushLeaderboardContent extends StatelessWidget {
   final VoidCallback? onTogglePlacements, onMorePlacements, onFindGame;
   final Future<void> Function()? onRetryPlacements;
 
-  String get _cityLabel => cityId == null
-      ? 'Global'
-      : cities.where((c) => c.id == cityId).firstOrNull?.label ??
-            _marketLabel(cityId!);
-  String get _cityName => cityId == null
-      ? 'Global'
-      : cities.where((c) => c.id == cityId).firstOrNull?.displayName ??
-            _marketLabel(cityId!);
+  FieldrushCity? get _city => cities.where((c) => c.id == cityId).firstOrNull;
+
+  String get _cityName =>
+      cityId == null ? 'Global' : _city?.displayName ?? _marketLabel(cityId!);
+
+  Widget _cityPicker() => PopupMenuButton<String>(
+    key: const ValueKey('ranks-city'),
+    tooltip: 'Choose city',
+    enabled: onCity != null && !loading,
+    onSelected: (value) {
+      final next = value == 'global' ? null : value;
+      if (next != cityId) onCity?.call(next);
+    },
+    offset: const Offset(0, 44),
+    color: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: _border),
+      borderRadius: BorderRadius.circular(18),
+    ),
+    itemBuilder: (_) => [
+      for (final city in <FieldrushCity?>[...cities, null])
+        PopupMenuItem<String>(
+          key: ValueKey('rank-scope-${city?.id ?? 'global'}'),
+          value: city?.id ?? 'global',
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(city?.label ?? 'Global', style: _jakarta(13)),
+                    if (city != null) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        'City leaderboard',
+                        style: _jakarta(
+                          10.5,
+                          color: _muted,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              if (city?.id == cityId)
+                const Icon(Icons.check, color: _green, size: 16),
+            ],
+          ),
+        ),
+    ],
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _border),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              _city?.label ?? _cityName,
+              style: _jakarta(12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.arrow_drop_down, size: 15, color: _muted),
+        ],
+      ),
+    ),
+  );
 
   bool get _home =>
       currentRating != null &&
@@ -197,82 +267,7 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                         ),
                       ),
                     ),
-                    PopupMenuButton<String>(
-                      key: const ValueKey('ranks-city'),
-                      tooltip: 'Choose city',
-                      onSelected: (value) =>
-                          onCity?.call(value == 'global' ? null : value),
-                      offset: const Offset(0, 44),
-                      color: Colors.white,
-                      surfaceTintColor: Colors.transparent,
-                      shape: RoundedRectangleBorder(
-                        side: const BorderSide(color: _border),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      itemBuilder: (_) => [
-                        PopupMenuItem<String>(
-                          value: 'global',
-                          child: Text('Global', style: _jakarta(13)),
-                        ),
-                        for (final city in cities)
-                          PopupMenuItem<String>(
-                            value: city.id,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(city.label, style: _jakarta(13)),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        'City leaderboard',
-                                        style: _jakarta(
-                                          10.5,
-                                          color: _muted,
-                                          weight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                if (city.id == cityId)
-                                  const Icon(
-                                    Icons.check,
-                                    color: _green,
-                                    size: 16,
-                                  ),
-                              ],
-                            ),
-                          ),
-                      ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 13,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          border: Border.all(color: _border),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(_cityLabel, style: _jakarta(12)),
-                            const SizedBox(width: 8),
-                            const Icon(
-                              Icons.arrow_drop_down,
-                              size: 15,
-                              color: _muted,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    _cityPicker(),
                   ],
                 ),
               ),
@@ -403,7 +398,7 @@ class FieldrushLeaderboardContent extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (rewards != null && cityId != null)
+                if (rewards != null && cityId == null)
                   _PrizePlaces(
                     rewards: rewards!,
                     season: season,
@@ -1336,7 +1331,10 @@ class _HeaderLayout extends StatelessWidget {
           Expanded(child: children.first),
           children[1],
           const SizedBox(width: 12),
-          children[2],
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .55),
+            child: children[2],
+          ),
         ],
       );
     },
@@ -1434,6 +1432,7 @@ class _RankButton extends StatelessWidget {
   final EdgeInsets padding;
   @override
   Widget build(BuildContext context) => Semantics(
+    container: label != null,
     button: true,
     label: label,
     child: Material(

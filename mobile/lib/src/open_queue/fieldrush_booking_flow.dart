@@ -140,8 +140,8 @@ class _FieldrushBookingFlowState extends State<FieldrushBookingFlow> {
           ? FieldrushCity.phoenix
           : await cityRepository.loadPreferredCity().timeout(fieldReadTimeout);
       if (!mounted || generation != _generation) return;
-      final cityId = widget.initialGame?.marketCityId ?? preferredCity.id;
-      final timezone = widget.initialGame?.timezone ?? preferredCity.timezone;
+      final cityId = preferredCity.id;
+      final timezone = preferredCity.timezone;
       if (_featuredCityId != cityId) {
         _featuredCityId = cityId;
         _featuredField = null;
@@ -957,7 +957,9 @@ class _FieldrushBookingFlowState extends State<FieldrushBookingFlow> {
       ),
       const SizedBox(height: 6),
       Text(
-        'Teams are drawn ${game.teamAssignmentLeadLabel} once the game is full.',
+        game.hasConfigurableMinimum
+            ? 'The referee can assign teams once ${game.requiredMinimumPlayers} players confirm and the team draw opens.'
+            : 'Teams are drawn ${game.teamAssignmentLeadLabel} once the game is full.',
         style: bookingText(11.5),
       ),
     ];

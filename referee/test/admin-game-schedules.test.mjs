@@ -29,7 +29,9 @@ test("schedule minimums accept two total players and odd rosters without changin
     assert.deepEqual(parse({ minimumPlayers }, true), { minimum_players: minimumPlayers });
   }
   assert.deepEqual(parse({ isActive: false }, true), { is_active: false });
-  for (const minimumPlayers of [1, 15, 2.5, "2", null, false]) {
+  assert.throws(() => parse({ ...base, minimumPlayers: 15 }), /Minimum players/);
+  assert.deepEqual(parse({ minimumPlayers: 22 }, true), { minimum_players: 22 });
+  for (const minimumPlayers of [1, 23, 2.5, "2", null, false]) {
     assert.throws(() => parse({ minimumPlayers }, true), /Minimum players/);
   }
   const result = serializeGameSchedule({ ...parse(base), id, minimum_players: 3, participation_rules_version: "s0-configurable-v1" }, "Pitch");
@@ -149,5 +151,22 @@ test("schedule writes pass only validated values and the authenticated actor to 
     const result = await endpoint.exports[method]({ json: async () => ({ ...base, actor_admin_id: "forged" }) }, { params: Promise.resolve({ id: "invalid" }) });
     assert.equal(result.status, 400);
     assert.equal(endpoint.calls.length, 0);
+  }
+});
+
+test("games and schedules distinguish custom cancellation terms, inheritance and omitted edits", () => {
+  const policy = { earlyHours: 18, lateHours: 2.5, earlyRefundBps: 10000, lateRefundBps: 7550, veryLateRefundBps: 1000 };
+  const solo = { fieldId: id, matchDate: "2099-10-01", ageLabel: "18+" };
+  assert.deepEqual(soloGames.parseAdminSoloGameCreateInput({ ...solo, cancellationOverride: policy }).cancellationOverride, policy);
+  assert.deepEqual(parse({ ...base, cancellationOverride: policy }).cancellation_override, policy);
+  assert.deepEqual(parse({ cancellationOverride: null }, true), { cancellation_override: null });
+  assert.deepEqual(parse({ isActive: false }, true), { is_active: false });
+  const saved = serializeGameSchedule({ ...parse(base), cancellation_override: policy }, "Bahrain");
+  assert.deepEqual(saved.cancellationOverride, policy);
+  for (const invalid of [{ lateHours: 18 }, { earlyHours: "24" }, { earlyHours: 8761 }, { lateHours: -1 },
+    { earlyRefundBps: 10001 }, { lateRefundBps: 1.5 }, { veryLateRefundBps: -1 }, { unexpected: true }]) {
+    const cancellationOverride = { ...policy, ...invalid };
+    assert.throws(() => parse({ cancellationOverride }, true));
+    assert.throws(() => soloGames.parseAdminSoloGameCreateInput({ ...solo, cancellationOverride }));
   }
 });

@@ -12,7 +12,7 @@ const id = "10000000-0000-4000-8000-000000000001";
 const reason = "Use a more attacking formation for this game.";
 const base = { ...DEFAULT_SOLO_FORMATION, reason };
 const now = new Date("2026-10-14T10:00:00Z");
-const game = { goalkeeper_capacity: 2, defender_capacity: 6, attacker_capacity: 6, format_version: "FIELDRUSH_7V7", status: "OPEN", operational_state: "NORMAL", starts_at: "2099-07-25T01:00:00Z" };
+const game = { participation_rules_version: "s0-configurable-v1", goalkeeper_capacity: 2, defender_capacity: 6, attacker_capacity: 6, format_version: "FIELDRUSH_7V7", status: "OPEN", operational_state: "NORMAL", starts_at: "2099-07-25T01:00:00Z" };
 
 test("new solo games and schedules default to one keeper, two defenders and four attackers", () => {
   assert.deepEqual(parseSoloFormation({}, true), { goalkeepersPerSide: 1, defendersPerSide: 2, attackersPerSide: 4 });
@@ -22,11 +22,20 @@ test("new solo games and schedules default to one keeper, two defenders and four
   assert.deepEqual([schedule.goalkeepers_per_side, schedule.defenders_per_side, schedule.attackers_per_side], [1, 2, 4]);
 });
 
-test("every seven-a-side outfield split is allowed and invalid totals or forged values are rejected", () => {
-  for (let defenders = 0; defenders <= 6; defenders++) {
-    assert.deepEqual(parseGameFormationUpdate({ ...base, defendersPerSide: defenders, attackersPerSide: 6 - defenders }), { ...base, defendersPerSide: defenders, attackersPerSide: 6 - defenders });
+test("all 5v5–11v11 formations round-trip and use their own minimum limit", () => {
+  for (let size = 5; size <= 11; size++) {
+    for (let defenders = 0; defenders < size; defenders++) {
+      const split = { goalkeepersPerSide: 1, defendersPerSide: defenders, attackersPerSide: size - 1 - defenders };
+      assert.deepEqual(parseGameFormationUpdate({ ...split, reason }), { ...split, reason });
+      const saved = buildAdminGameFormation({ ...game, defender_capacity: defenders * 2, attacker_capacity: split.attackersPerSide * 2, minimum_players: size * 2 }, false, false, null, now);
+      assert.deepEqual(saved, { ...split, minimumPlayers: size * 2, canResize: true, canEdit: true, lockedReason: null });
+      const create = { ...split, fieldId: id, matchDate: "2099-07-25", ageLabel: "18+" };
+      assert.equal(parseAdminSoloGameCreateInput({ ...create, minimumPlayers: size * 2 }).minimumPlayers, size * 2);
+      assert.throws(() => parseAdminSoloGameCreateInput({ ...create, minimumPlayers: size * 2 + 1 }), /Minimum players/);
+      assert.throws(() => parseAdminGameScheduleInput({ ...split, minimumPlayers: size * 2 + 1 }, true), /Minimum players/);
+    }
   }
-  for (const change of [{ goalkeepersPerSide: 0 }, { goalkeepersPerSide: 2 }, { defendersPerSide: 3 }, { attackersPerSide: -1 }, { defendersPerSide: "2" }, { attackersPerSide: 4.5 }, { defendersPerSide: null }, { reason: "short" }, { actor_admin_id: id }, { capacity: 16 }]) {
+  for (const change of [{ goalkeepersPerSide: 0 }, { goalkeepersPerSide: 2 }, { defendersPerSide: 7 }, { attackersPerSide: 1 }, { attackersPerSide: -1 }, { defendersPerSide: "2" }, { attackersPerSide: 4.5 }, { defendersPerSide: null }, { reason: "short" }, { actor_admin_id: id }, { capacity: 16 }]) {
     assert.throws(() => parseGameFormationUpdate({ ...base, ...change }));
   }
 });
@@ -43,6 +52,8 @@ test("existing game formation comes from its stored capacities and locks for any
   const existing = buildAdminGameFormation(game, false, false, null, now);
   assert.deepEqual([existing.goalkeepersPerSide, existing.defendersPerSide, existing.attackersPerSide], [1, 3, 3]);
   assert.equal(existing.canEdit, true);
+  assert.equal(existing.canResize, true);
+  assert.equal(buildAdminGameFormation({ ...game, participation_rules_version: "s0-standard-v1" }, false, false, null, now).canResize, false);
   for (const [booked, paid] of [[true, false], [false, true], [true, true]]) {
     const result = buildAdminGameFormation(game, booked, paid, null, now);
     assert.equal(result.canEdit, false);
@@ -90,7 +101,7 @@ test("formation route supplies the authenticated actor and complete counts to th
   assert.equal(result.headers["Cache-Control"], "private, no-store");
   assert.deepEqual(JSON.parse(JSON.stringify(api.calls[0])), ["admin_update_open_queue_game_formation", { actor_admin_id: id, game_id_to_use: id, goalkeepers_per_side_to_use: 1, defenders_per_side_to_use: 2, attackers_per_side_to_use: 4, reason_to_use: reason }]);
   for (const invalid of [{ gameId: "bad" }, { matchKind: "clan" }]) assert.equal((await api.PATCH(request(), params(invalid))).status, 400);
-  assert.equal((await api.PATCH(request({ ...base, defendersPerSide: 3 }), params())).status, 400);
+  assert.equal((await api.PATCH(request({ ...base, defendersPerSide: 7 }), params())).status, 400);
   assert.equal(api.calls.length, 1);
 });
 test("a booking/payment race is a conflict and a missing migration is service-unavailable", async () => {

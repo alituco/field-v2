@@ -1,0 +1,74 @@
+name: Broadcaster staging installers
+
+on:
+  pull_request:
+    branches: [staging]
+    paths: ['broadcaster/**', '.github/workflows/broadcaster-staging.yml', '.github/scripts/stage-broadcaster.mjs']
+  push:
+    branches: [staging]
+    paths: ['broadcaster/**', '.github/workflows/broadcaster-staging.yml', '.github/scripts/stage-broadcaster.mjs']
+
+permissions:
+  contents: read
+concurrency:
+  group: broadcaster-staging-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac
+            runner: macos-26
+          - platform: win
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      FIELDRUSH_DESKTOP_CHANNEL: staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: broadcaster/package-lock.json
+      - run: npm ci
+        working-directory: broadcaster
+      - run: npm run package:${{ matrix.platform }}:staging
+        working-directory: broadcaster
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: broadcaster-staging-${{ matrix.platform }}
+          path: |
+            broadcaster/dist/*.dmg
+            broadcaster/dist/*.exe
+            broadcaster/dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  host:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    needs: package
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: installers
+          pattern: broadcaster-staging-*
+          merge-multiple: true
+      - name: Verify and host private staging downloads
+        env:
+          PROJECT_REF: ${{ vars.STAGING_SUPABASE_PROJECT_REF }}
+          SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node .github/scripts/stage-broadcaster.mjs

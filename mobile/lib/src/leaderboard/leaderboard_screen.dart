@@ -83,13 +83,13 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   bool _loadingMore = false;
   bool _clans = false;
   RatingTrack _track = RatingTrack.outfield;
-  String? _cityId = 'phoenix';
-  bool _scopeChosen = false;
+  String? _cityId;
   List<FieldrushCity> _cities = const [FieldrushCity.phoenix];
 
   @override
   void initState() {
     super.initState();
+    fieldrushCityRevision.addListener(_onCityChanged);
     _track = widget.ratingTrackController?.value ?? RatingTrack.outfield;
     widget.ratingTrackController?.addListener(_syncRatingTrack);
     _load();
@@ -108,15 +108,20 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     if (players || oldWidget.activationTick != widget.activationTick) {
       if (players) _clans = false;
       _useCurrentSeason = players;
-      // Each visit starts in the player's city. Manual browsing remains intact
-      // while changing roles/seasons or refreshing within the Ranks screen.
-      _scopeChosen = false;
+      // Opening Ranks always starts on the shared ladder.
+      _cityId = null;
       _load();
     }
   }
 
+  void _onCityChanged() {
+    _cityId = null;
+    _load();
+  }
+
   @override
   void dispose() {
+    fieldrushCityRevision.removeListener(_onCityChanged);
     widget.ratingTrackController?.removeListener(_syncRatingTrack);
     super.dispose();
   }
@@ -200,23 +205,23 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         ]);
         if (!mounted || generation != _generation) return;
         ratings = initial[0] as FieldrushPlayerRatings;
-        _cities = initial[1] as List<FieldrushCity>;
-        if (!_scopeChosen) {
-          _cityId =
-              ratings.primaryCityId ?? ratings.preferredCityId ?? 'phoenix';
-          _scopeChosen = true;
-        }
+        // Keep the account city first while browsing other cities and seasons.
+        final cities = (initial[1] as List<FieldrushCity>).toList();
+        final homeId = ratings.preferredCityId ?? ratings.primaryCityId;
+        final homeIndex = cities.indexWhere((city) => city.id == homeId);
+        if (homeIndex > 0) cities.insert(0, cities.removeAt(homeIndex));
+        _cities = cities;
       }
       FieldrushSeasonRewards? rewards;
       String? rewardsError;
       final rewardsFuture = () async {
-        if (repository is! SeasonRewardsRepository || _cityId == null) return;
+        if (repository is! SeasonRewardsRepository || _cityId != null) return;
         try {
           rewards = await (repository as SeasonRewardsRepository)
               .loadSeasonRewards(
                 season: season,
                 track: _track,
-                cityId: _cityId!,
+                cityId: 'global',
               );
         } catch (error) {
           rewardsError = userFacingError(
@@ -530,7 +535,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       onCity: (city) {
         setState(() {
           _cityId = city;
-          _scopeChosen = true;
         });
         _load();
       },

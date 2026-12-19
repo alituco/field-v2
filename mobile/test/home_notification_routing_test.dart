@@ -56,6 +56,73 @@ void main() {
     },
   );
 
+  for (final type in ['OPEN_QUEUE_REPLACEMENT_AVAILABLE', 'REPLAY_READY']) {
+    testWidgets('$type phone alert opens the canonical game without checkout', (
+      tester,
+    ) async {
+      final replay = type == 'REPLAY_READY';
+      final game = _game(
+        'phone-game',
+        status: replay ? 'FINAL' : 'OPEN',
+        past: replay,
+      );
+      final queue = _Queue(detail: _detail(game));
+      await _openActivity(
+        tester,
+        queue,
+        HomeNotification(
+          id: 'notification',
+          title: 'Game update',
+          body: 'Saved match details',
+          createdAt: DateTime.utc(2026, 10, 10),
+          type: type,
+          entityType: 'OPEN_QUEUE_GAME',
+          entityId: game.id,
+          data: const {'game_id': 'other-game'},
+        ),
+        phoneTap: true,
+      );
+      expect(
+        tester
+            .widget<FieldrushGameDetailScreen>(
+              find.byType(FieldrushGameDetailScreen),
+            )
+            .gameId,
+        game.id,
+      );
+      expect(queue.detailRequests, everyElement(game.id));
+      _expectNoCheckout(queue);
+    });
+  }
+
+  for (final type in ['LADDER_MOVE', 'NEWS_AND_OFFERS']) {
+    testWidgets(
+      '$type phone alert displays signed-in details and ignores unrelated links',
+      (tester) async {
+        final queue = _Queue();
+        final item = HomeNotification(
+          id: 'notification',
+          title: 'A saved alert',
+          body: 'The original alert content.',
+          createdAt: DateTime.utc(2026, 10, 10),
+          type: type,
+          data: const {'game_id': 'other-game', 'route': '/untrusted'},
+        );
+        await _openActivity(tester, queue, item, phoneTap: true);
+        expect(
+          tester.widget<FieldrushModal>(find.byType(FieldrushModal)).title,
+          item.title,
+        );
+        expect(
+          tester.widget<SelectableText>(find.byType(SelectableText)).data,
+          item.body,
+        );
+        expect(queue.detailRequests, isEmpty);
+        _expectNoCheckout(queue);
+      },
+    );
+  }
+
   testWidgets('expired or missing phone receipt falls back to Activity', (
     tester,
   ) async {

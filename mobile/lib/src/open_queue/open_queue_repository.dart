@@ -122,6 +122,7 @@ class SupabaseOpenQueueRepository
 
   static const _gameMetadataSelect = '''
     currency,
+    format_version,
     highest_division,
     lowest_division,
     minimum_players,
@@ -157,7 +158,7 @@ class SupabaseOpenQueueRepository
     refund_amount_fils,
     refund_destination,
     refund_status,
-    game:open_queue_games!open_queue_bookings_game_id_fkey(
+    game:open_queue_games!open_queue_bookings_game_id_fkey!inner(
       id,
       status,
       operational_state,

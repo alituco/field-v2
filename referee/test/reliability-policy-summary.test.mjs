@@ -37,7 +37,7 @@ test("human summary includes attendance, deposits, sanctions, SR, and appeals", 
     ...section.rules.flatMap((rule) => [rule.title, rule.explanation, ...(rule.facts ?? [])]),
   ]).join("\n");
 
-  assert.match(text, /Solo matches are 7v7\. Clan matches are 6v6\./);
+  assert.match(text, /Solo matches range from 5v5 to 11v11\. Clan matches are 6v6\./);
   assert.match(text, /Player reliability deposit/);
   assert.match(text, /Player sanction ladder/);
   assert.match(text, /Late-player SR/);

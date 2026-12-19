@@ -296,6 +296,69 @@ void main() {
   );
 
   testWidgets(
+    'Ranks pins the saved city first even when browsing another ladder',
+    (tester) async {
+      final cities = _Cities();
+      final repo = _Rankings(
+        ratings: FieldrushPlayerRatings(
+          outfield: _ratings.outfield,
+          goalkeeper: _ratings.goalkeeper,
+          primaryCityId: 'phoenix',
+          preferredCityId: 'bahrain',
+        ),
+      );
+      await _pump(
+        tester,
+        LeaderboardScreen(
+          clanRepository: _Clans(),
+          fixtureRepository: _Fixtures(),
+          leaderboardRepository: repo,
+          profileRepository: _Profiles(),
+          cityRepository: cities,
+        ),
+      );
+
+      final picker = find.byKey(const ValueKey('ranks-city'));
+      for (final (current, next, label) in [
+        ('global', 'phoenix', 'Global'),
+        ('phoenix', 'bahrain', 'Phoenix, AZ'),
+        ('bahrain', 'global', 'Bahrain'),
+      ]) {
+        expect(
+          find.descendant(of: picker, matching: find.text(label)),
+          findsOneWidget,
+        );
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        final options = tester.widgetList<PopupMenuItem<String>>(
+          find.byType(PopupMenuItem<String>),
+        );
+        expect(options.map((option) => option.value), [
+          'bahrain',
+          'phoenix',
+          'global',
+        ]);
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('rank-scope-$current')),
+            matching: find.byIcon(Icons.check),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(ValueKey('rank-scope-$next')));
+        await tester.pumpAndSettle();
+        expect(repo.requests.last, (
+          RatingTrack.outfield,
+          next == 'global' ? null : next,
+        ));
+      }
+      expect(cities.saved, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'live role-aware ranks switches Keeper and Global without borrowing Outfield standings',
     (tester) async {
       final repo = _Rankings();
@@ -309,7 +372,14 @@ void main() {
           cityRepository: _Cities(),
         ),
       );
-      expect(repo.requests, [(RatingTrack.outfield, 'phoenix')]);
+      expect(repo.requests, [(RatingTrack.outfield, null)]);
+      expect(find.text('#8'), findsOneWidget);
+      expect(find.text('#2 in Phoenix'), findsNothing);
+      final picker = find.byKey(const ValueKey('ranks-city'));
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rank-scope-phoenix')));
+      await tester.pumpAndSettle();
       expect(find.text('#2'), findsWidgets);
       await tester.tap(find.text('Keepers'));
       await tester.pumpAndSettle();
@@ -323,9 +393,9 @@ void main() {
       );
       expect(find.text('#?'), findsOneWidget);
       expect(find.text('1680'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('ranks-city')));
+      await tester.tap(picker);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Global').last);
+      await tester.tap(find.byKey(const ValueKey('rank-scope-global')));
       await tester.pumpAndSettle();
       expect(repo.requests.last, (RatingTrack.goalkeeper, null));
       expect(find.text('Worldwide · ???? predicted'), findsOneWidget);
@@ -778,12 +848,14 @@ void main() {
         tester,
         FieldrushCityPicker(repository: cities, currentCityId: 'phoenix'),
       );
-      expect(find.text('Phoenix, AZ'), findsOneWidget);
+      expect(find.text('Phoenix, Arizona'), findsOneWidget);
       expect(find.text('New York'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('city-option-phoenix')));
+      await tester.tap(find.byKey(const ValueKey('city-option-bahrain')));
       await tester.pumpAndSettle();
-      expect(cities.saved, ['phoenix']);
-      expect(find.text('Choose your city'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('city-confirm')));
+      await tester.pumpAndSettle();
+      expect(cities.saved, ['bahrain']);
+      expect(find.text('Change city'), findsOneWidget);
       expect(find.textContaining('save failed'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -997,7 +1069,10 @@ class _Cities extends Fake implements FieldrushCityRepository {
   bool failSave = false;
   final saved = <String>[];
   @override
-  Future<List<FieldrushCity>> listCities() async => [FieldrushCity.phoenix];
+  Future<List<FieldrushCity>> listCities() async => [
+    FieldrushCity.phoenix,
+    FieldrushCity.bahrain,
+  ];
   @override
   Future<FieldrushCity> setPreferredCity(String id) async {
     saved.add(id);

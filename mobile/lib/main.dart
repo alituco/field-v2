@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -26,6 +27,15 @@ Future<void> runFieldApp({
     await Supabase.initialize(
       url: config.supabaseUrl,
       publishableKey: config.supabasePublishableKey,
+      // These describe client display capabilities, never authorization.
+      headers: {
+        'x-fieldrush-refund-terms': 'regional-v1',
+        'x-fieldrush-platform': defaultTargetPlatform.name.toLowerCase(),
+        'x-fieldrush-version': const String.fromEnvironment(
+          'APP_RELEASE_VERSION',
+          defaultValue: 'unknown',
+        ),
+      },
       authOptions: FlutterAuthClientOptions(
         localStorage: config.environment == AppEnvironment.staging
             ? StagingSessionStorage()
@@ -53,6 +63,9 @@ Future<void> runFieldApp({
     FieldApp(
       accountRepository: accountRepository,
       hasSupabaseConfig: configurationError == null,
+      updateEnvironment: configurationError == null && !config.isDev
+          ? config.environment
+          : null,
       isDev: config.isDev,
       profileSwitcherEnabled: config.canSwitchProfiles,
       configurationError: configurationError,

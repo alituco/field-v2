@@ -39,6 +39,12 @@ function harness(kind, initial={}) {
     };return q;
   }, async rpc(name,args){
     calls.push([name,args]);
+    if (name === "queue_broadcast_stop") {
+      assert.equal(args.kind,kind);
+      assert.equal(args.target_id,"match");
+      if (!rows.broadcast_commands.length) rows.broadcast_commands.push({action:"STOP_STREAM"});
+      row.status="STOPPING";
+    }
     if(name === "sync_broadcast_replay" && row.stream_stopped_at) {
       Object.assign(row,{status:"REPLAY_READY",replay_hls_url:args.replay_url,error_message:null});
     }
@@ -75,9 +81,10 @@ for(const kind of ["SOLO","CLAN"]) {
     assert.equal(h.row.status,"STOPPING");assert.equal(h.rows.broadcast_commands.length,1);
     assert.equal(h.rows.broadcast_commands[0].action,"STOP_STREAM");
     await h.sync();assert.equal(h.row.status,"STOPPING","late LIVE poll must not cancel stopping");
-    await h.acknowledgeStop();assert.equal(h.row.status,"REPLAY_READY");
+    await h.acknowledgeStop();assert.equal(h.row.status,"PROCESSING");
+    assert.equal(h.row.needs_review,true);assert.equal(h.row.replay_hls_url,null);
     assert.ok(h.row.stream_stopped_at);assert.deepEqual(h.calls.find(c=>c[0]==="input-enabled"),["input-enabled","input",false]);
-    h.provider.live=false;await h.sync();assert.equal(h.calls.at(-1)[0],"sync_broadcast_replay");
+    h.provider.live=false;await h.sync();assert.equal(h.calls.some(c=>c[0]==="sync_broadcast_replay"),false);
   });
   test(`${kind}: a legacy premature replay cannot suppress stop or provider shutdown`,async()=>{
     const h=harness(kind,{status:"REPLAY_READY",replay_hls_url:"partial",recording_ready_at:"2026-10-22T09:15:00Z"});
@@ -113,10 +120,21 @@ for(const kind of ["SOLO","CLAN"]) {
       {uid:"previous-session",created:"2026-10-21T09:00:00Z"},
       {uid:"segment-2",created:"2026-10-22T09:30:00Z"}];
     await h.acknowledgeStop();
-    assert.equal(h.row.active_video_id,"segment-2");assert.equal(h.row.replay_hls_url,"https://video.invalid/segment-2");
+    assert.equal(h.row.active_video_id,"segment-2");assert.equal(h.row.replay_hls_url,null);assert.equal(h.row.needs_review,true);
     assert.equal(h.row.stream_started_at,"2026-10-22T09:30:00.000Z");
     const rpc=h.calls.find(c=>c[0]==="sync_broadcast_replay");
-    assert.equal(rpc[1].video_id,"segment-2");assert.equal(rpc[1].recording_started_at,"2026-10-22T09:30:00.000Z");
+    assert.equal(rpc,undefined,"a partial replay must wait for review");
+  });
+  test(`${kind}: missed segments stay private even when the last observed video has not changed`,async()=>{
+    for (const active_video_id of [null,"segment-2"]) {
+      const h=harness(kind,{status:"STOPPING",active_video_id,stream_started_at:"2026-10-22T09:30:00Z"});
+      h.provider.recordings=[{uid:"segment-1",created:"2026-10-22T09:00:00Z"},
+        {uid:"segment-2",created:"2026-10-22T09:30:00Z"}];
+      await h.acknowledgeStop();
+      assert.equal(h.row.needs_review,true);
+      assert.equal(h.row.replay_hls_url,null);
+      assert.equal(h.calls.some(c=>c[0]==="sync_broadcast_replay"),false);
+    }
   });
   test(`${kind}: acknowledged or recovered final replay is not resurrected by stale LIVE`,async()=>{
     for (const recovery of [null,"recovered-upload"]) {

@@ -24,7 +24,7 @@ Payment, account, safety and operational messages are not optional categories.
   its displayed outcome; a 20-second queue grace lets that acknowledgement win.
   A new refund outcome remains unread even if an earlier pending state was seen.
 - Games entering review/reopened, and reviewed or materially corrected results.
-  This rollout does not introduce ordinary result/SR, replay or referral pushes.
+  Ordinary result, raw skill rating and referral updates stay in the app.
 - Recorded solo attendance decisions and resulting sanctions are combined into
   one alert per incident. Appeal decisions include regained eligibility where
   applicable; time-based restriction expiry is observed without historical spam.
@@ -42,13 +42,24 @@ Payment, account, safety and operational messages are not optional categories.
 - Party invitations: the existing invite flow, expiring at the saved party lock
   (normally three hours before kickoff). Dismissing its Activity receipt
   does not accept/decline the invitation or prevent action in the game screen.
-- Ladder moves: committed qualified city/role rankings; first observation and
-  changing primary city are silent. Outfield and Keeper remain independent.
-- Replays: authoritative ready Cloudflare recordings of finished games, only
-  for actual participants. No historical notification blast on installation.
-- News/offers: an explicit service-only admin publication with consent, stable
-  publication ID, recorded actor/reason and expiry. No automatic campaigns or
-  new dashboard campaign composer are enabled by this change.
+- Ranking improvements use qualified global and city standings. A simultaneous
+  climb produces one alert per position. Outfield and Keeper remain independent.
+  First observations and city changes are silent. Declines stay in Activity.
+- Players who opted into replays receive a phone alert when a recording of a
+  finished game they played is ready, including a recovered upload. Only the
+  authenticated app fetches the video.
+- In Field Ops, open **Cities** to compose an announcement. Choose an active
+  city or explicitly select all cities, review the message and expiry, and
+  confirm the audience. Recipients must have opted into news and offers.
+  A retry uses the same publication ID. The audit reason stays private.
+  Recipient counts measure Activity entries, not device delivery. Changing
+  cities invalidates pending local announcements for the previous city.
+
+The signup permission screen offers separate, initially unselected options for
+open spots, replays, and news and offers. Players can change them in settings.
+The phone permission alone never enrolls a player in marketing. A cold start
+with the same owner and device reuses the acknowledged binding. An account
+switch still requires cleanup before the next account can register.
 
 Only new notifications enqueue push for currently registered devices. Registering
 a device or opting back in does not send a backlog. Receipts are idempotent;
@@ -85,7 +96,7 @@ private key or APNs key belongs in a mobile binary or the repository.
 
 `PUSH_NOTIFICATIONS_ENABLED` defaults to `false`. An opted-in staging/local build
 also requires the matching enabled server capability and explicit device/user
-permission. Production and web push remain disabled. An account cannot inherit
+permission. Production uses its own configuration. Web push stays disabled. An account cannot inherit
 another account's consent on a shared installation.
 
 ## Apple setup before activation
@@ -112,7 +123,7 @@ The staging TestFlight uploader passes
 `--dart-define=PUSH_NOTIFICATIONS_ENABLED=true`. Ordinary local/CI builds keep
 the flag off and their existing native defaults. For a separate Release-staging
 build, `Push-staging.xcconfig.example` documents the explicit native overrides;
-it is not automatically included. Production and web remain disabled. Provider
+it is not automatically included. See [production push](production-push.md). Provider
 keys alone cannot enable an already installed binary, and the server activation
 below and user consent are still required for delivery.
 

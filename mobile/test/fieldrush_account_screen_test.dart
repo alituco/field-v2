@@ -1133,7 +1133,7 @@ void main() {
     );
     expect(
       tester.getTopLeft(link).dy,
-      greaterThan(tester.getTopLeft(find.text('HOME CITY')).dy),
+      greaterThan(tester.getTopLeft(find.text('CITY')).dy),
     );
     expect(
       tester.getBottomLeft(link).dy,

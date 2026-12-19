@@ -10,6 +10,8 @@ test('custom scheme documents are checked explicitly, not by opaque URL origin',
 });
 
 test('uploads and browser previews only use exact provider destinations', () => {
+  assert.equal(trustedUploadUrl('https://upload.cloudflarestream.com/tus/abc'), 'https://upload.cloudflarestream.com/tus/abc');
+  assert.throws(() => trustedUploadUrl('https://upload.cloudflarestream.com.attacker.test/tus/abc'));
   assert.equal(trustedUploadUrl('https://upload.videodelivery.net/tus/abc'), 'https://upload.videodelivery.net/tus/abc');
   assert.equal(recoveryPreviewUrl('https://customer-abc.cloudflarestream.com/token/manifest/video.m3u8'), 'https://customer-abc.cloudflarestream.com/token/iframe');
   for (const url of ['http://upload.videodelivery.net/tus/abc', 'https://upload.videodelivery.net.evil.test/tus/abc', 'https://user@upload.videodelivery.net/tus/abc']) assert.throws(() => trustedUploadUrl(url));

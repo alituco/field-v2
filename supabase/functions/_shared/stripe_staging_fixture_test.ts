@@ -223,6 +223,11 @@ for (const wrongRun of [false, true]) {
         const body = await request.json();
         switch (url.pathname) {
           case "/rest/v1/rpc/preview_open_queue_booking_cost":
+            assert.equal(
+              request.headers.get("x-fieldrush-refund-terms"),
+              "regional-v1",
+            );
+            assert.equal(request.headers.has("x-fieldrush-version"), false);
             assert.deepEqual(body, {
               game_id_to_book: gameId,
               role_to_book: "DEF",
@@ -252,6 +257,8 @@ for (const wrongRun of [false, true]) {
           headers: {
             Authorization: `Bearer ${crypto.randomUUID()}`,
             "Content-Type": "application/json",
+            "x-fieldrush-refund-terms": "regional-v1",
+            "x-fieldrush-version": "1.0.5+701",
           },
           body: JSON.stringify({
             action: "complete_staging_e2e",
@@ -523,6 +530,7 @@ async function withCheckoutRecoveryFixture(
       const body = await request.json();
       switch (url.pathname) {
         case "/rest/v1/rpc/preview_open_queue_booking_cost":
+          assert.equal(request.headers.has("x-fieldrush-refund-terms"), false);
           mock.quoteCalls++;
           // A retry must never re-price an already captured payment, even if
           // a fresh quote would now choose the free-checkout path instead.

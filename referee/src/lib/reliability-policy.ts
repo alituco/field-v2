@@ -440,7 +440,7 @@ export function validateReliabilityPolicyConfig(
       !(options.allowLegacySoloSixSide && soloPlayersPerSide === 6)) {
     issues.push({
       path: "solo.playersPerSide",
-      message: "New solo matches are fixed at 7 players per side.",
+      message: "Keep the policy default at 7. Choose a team size when creating a game.",
     });
   }
   const clanPlayersPerSide = numberAtPath(value, "clan.playersPerSide");

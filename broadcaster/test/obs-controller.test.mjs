@@ -70,11 +70,12 @@ class FakeObs {
       case "GetSceneItemList": return { sceneItems: this.sceneItems };
       case "GetSceneItemId": return { sceneItemId: this.sceneItems.find((item) => item.sourceName === args.sourceName).sceneItemId };
       case "GetSpecialInputs": return { desktop1: "Desktop Audio", desktop2: null, mic1: "Personal Mic", mic2: null, mic3: null, mic4: null };
-      case "GetInputPropertiesListPropertyItems": return { propertyItems: args.propertyName === "device" ? this.devices.camera : this.devices.mic };
+      case "GetInputPropertiesListPropertyItems": return { propertyItems: ["device", "video_device_id"].includes(args.propertyName) ? this.devices.camera : this.devices.mic };
       case "SetProfileParameter": this.parameters[`${this.profile}/${args.parameterCategory}/${args.parameterName}`] = args.parameterValue; return {};
       case "SetRecordDirectory": this.recordDirectory = args.recordDirectory; return {};
       case "GetRecordDirectory": return { recordDirectory: this.recordDirectory };
       case "SetVideoSettings": this.video = args; return {};
+      case "GetInputSettings": return { inputSettings: this.inputs.find(input => input.inputName === args.inputName).settings };
       case "SetInputSettings": Object.assign(this.inputs.find((input) => input.inputName === args.inputName).settings, args.inputSettings); return {};
       case "GetSourceScreenshot": return { imageData: "data:image/jpeg;base64,YWJj" };
       case "SetStreamServiceSettings": this.service = args.streamServiceSettings; return {};
@@ -94,7 +95,7 @@ class FakeObs {
 
 async function setup({ configure = true, obs = new FakeObs(), savedState = {}, wait, callTimeoutMs, getProcessIdentity } = {}) {
   const saved = [];
-  const controller = new ObsController({ obs, workspaceId, savedState,
+  const controller = new ObsController({ platform: "darwin", obs, workspaceId, savedState,
     allowedOverlayOrigins: [origin, "http://127.0.0.1:3000"],
     saveState: async (value) => { saved.push(value); }, callTimeoutMs, getProcessIdentity, wait: wait ?? (async () => {}) });
   await controller.connect({ password: "obs-local-test-password" });
@@ -105,7 +106,7 @@ async function setup({ configure = true, obs = new FakeObs(), savedState = {}, w
 
 test("connection requires password and numeric loopback, and sanitizes transport failures", async () => {
   const obs = new FakeObs();
-  const controller = new ObsController({ obs, workspaceId });
+  const controller = new ObsController({ platform: "darwin", obs, workspaceId });
   for (const url of ["ws://remote.example:4455", "ws://localhost:4455", "ws://127.0.0.1:4455/path", "ws://127.0.0.1:4455?token=secret", "wss://127.0.0.1:4455"]) {
     await assert.rejects(controller.connect({ url, password: "secret" }), /local OBS/);
   }
@@ -272,7 +273,7 @@ test("stop is target-aware and verifies stream destination before stopping any o
 test("saved session recovers after restart, but profile switches block stream control", async () => {
   const { controller, obs } = await setup();
   await controller.start(startCommand);
-  const restored = new ObsController({ obs, workspaceId, savedState: controller.getState(), allowedOverlayOrigins: [origin] });
+  const restored = new ObsController({ platform: "darwin", obs, workspaceId, savedState: controller.getState(), allowedOverlayOrigins: [origin] });
   await restored.connect({ password: "test" });
   obs.profile = "Personal";
   await assert.rejects(restored.stopCurrent(), /Select the Fieldrush/);
@@ -467,7 +468,7 @@ test("persisted start intents recover across reconnect only for the exact destin
     const intentKey = lostType === "StartRecord" ? "recordIntent" : "streamIntent";
     assert.equal(snapshot[intentKey].action, "start");
     obs.call = original;
-    const restored = new ObsController({ obs, workspaceId, savedState: snapshot, allowedOverlayOrigins: [origin] });
+    const restored = new ObsController({ platform: "darwin", obs, workspaceId, savedState: snapshot, allowedOverlayOrigins: [origin] });
     await restored.connect({ password: "test" });
     await assert.rejects(restored.start({ ...startCommand, openQueueGameId: "other" }), /current Fieldrush/);
     obs.profile = "Personal";
@@ -523,7 +524,7 @@ test("record-stop event is persisted after disconnect and recovered into the ori
   assert.equal(state.recordIntent.action, "stop");
   assert.equal(state.target.openQueueGameId, "game-1");
   obs.call = original;
-  const restored = new ObsController({ obs, workspaceId, savedState: state, allowedOverlayOrigins: [origin] });
+  const restored = new ObsController({ platform: "darwin", obs, workspaceId, savedState: state, allowedOverlayOrigins: [origin] });
   await restored.connect({ password: "test" });
   await restored.stopCurrent();
   assert.equal(restored.getState().recordings[0].recordingStartedAt, startedAt);
@@ -595,7 +596,7 @@ test("connect and disconnect are bounded even when the local port is not a respo
   const obs = new FakeObs();
   obs.connect = async () => new Promise(() => {});
   obs.disconnect = async () => { obs.disconnected = true; return new Promise(() => {}); };
-  const controller = new ObsController({ obs, workspaceId, callTimeoutMs: 5 });
+  const controller = new ObsController({ platform: "darwin", obs, workspaceId, callTimeoutMs: 5 });
   await assert.rejects(controller.connect({ password: "test" }), /Could not connect/);
   assert.equal(obs.disconnected, true);
   assert.equal(controller.connected, false);
@@ -732,4 +733,63 @@ test("a WebSocket close code never clears the uncertain output intent as a known
   await assert.rejects(controller.start(startCommand));
   assert.equal(controller.getState().recordIntent.action, "start");
   await assert.rejects(controller.start(startCommand), /no second start/);
+});
+
+test("record only uses a blank overlay and never sends video until a new matching command", async () => {
+  const { controller, obs } = await setup();
+  const command = { ...startCommand, deviceKey: "laptop-1" };
+  const status = await controller.startRecording(command);
+  assert.equal(status.recording, true);
+  assert.equal(status.offlineRecording, true);
+  assert.equal(status.streaming, false);
+  assert.equal(obs.calls.some(call => call.type === "SetStreamServiceSettings"), false);
+  assert.equal(obs.inputs.find(input => input.inputName === "Fieldrush Scoreboard").settings.url, "about:blank");
+  await controller.noteCoverage(status, false);
+  const before = controller.getState();
+  assert.equal(before.gapStart, before.recordingStartedAt);
+  await assert.rejects(controller.start({ ...command, deviceKey: "other-laptop" }), /different laptop/);
+  await assert.rejects(controller.start({ ...command, openQueueGameId: "game-2" }), /another match/);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await controller.start(command);
+  assert.equal(obs.calls.filter(call => call.type === "StartRecord").length, 1);
+  assert.equal(obs.calls.filter(call => call.type === "StartStream").length, 1);
+  await controller.noteCoverage(await controller.status(), true);
+  await controller.stop(command);
+  const file = controller.getState().recordings.at(-1);
+  assert.equal(file.recordingStartedAt, before.recordingStartedAt);
+  assert.equal(file.sessionId, before.outputSessionId);
+  assert.equal(file.deviceKey, "laptop-1");
+  assert.equal(file.fromOffline, true);
+  assert.equal(file.connectionGaps.length, 1);
+  assert.equal(file.connectionGaps[0].start, before.recordingStartedAt);
+});
+
+test("recording-only custody survives restart and a verified stop preserves one file", async () => {
+  const { controller, obs } = await setup();
+  await controller.startRecording({ fixtureId: "match", deviceKey: "camera" });
+  const restore = new ObsController({ platform: "darwin", obs, workspaceId, savedState: controller.getState() });
+  await restore.connect({ password: "test" });
+  assert.equal((await restore.status()).offlineRecording, true);
+  await restore.stopCurrent();
+  assert.equal(restore.getState().recordings.length, 1);
+  assert.equal(restore.getState().recordings[0].fixtureId, "match");
+  assert.equal(obs.calls.some(call => ["StartStream", "StopStream"].includes(call.type)), false);
+});
+
+test("Windows uses DirectShow and WASAPI devices, a selected folder and the slower-link preset", async () => {
+  const obs = new FakeObs();
+  obs.cameraKinds = ["dshow_input", "wasapi_input_capture", "browser_source"];
+  const controller = new ObsController({ platform: "win32", obs, workspaceId });
+  await controller.connect({ password: "secret" });
+  await controller.prepareWorkspace();
+  await controller.configure({ cameraId: "osmo-usb", microphoneId: "osmo-audio", recordingDirectory: "C:\\Users\\Ref\\Videos", quality: "720p" });
+  assert.equal(obs.inputs.find(i => i.inputKind === "dshow_input").settings.video_device_id, "osmo-usb");
+  assert.equal(obs.inputs.find(i => i.inputKind === "wasapi_input_capture").settings.device_id, "osmo-audio");
+  assert.equal(obs.video.outputWidth, 1280);
+  assert.equal(obs.video.outputHeight, 720);
+  assert.equal(obs.video.baseWidth, 1920);
+  assert.equal(obs.parameters[obs.profile + "/SimpleOutput/VBitrate"], "3000");
+  await controller.confirmFolder("c:/Users/Ref/Videos");
+  await assert.rejects(controller.confirmFolder("C:\\Users\\Ref\\Photos"), /folder/);
+  await assert.rejects(controller.configure({ recordingDirectory: "Videos", cameraId: "osmo-usb" }), /absolute/);
 });

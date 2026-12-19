@@ -97,6 +97,43 @@ void main() {
     },
   );
 
+  testWidgets('11v11 shows every player, including ten in the same position', (
+    tester,
+  ) async {
+    final players = [
+      for (final team in ['WHITE', 'BLACK'])
+        for (var i = 0; i < 11; i++)
+          OpenQueuePlayer(
+            id: '$team$i',
+            displayName: '$team$i',
+            isMe: false,
+            team: team,
+            role: i == 0 ? OpenQueueRole.goalkeeper : OpenQueueRole.attacker,
+            played: true,
+          ),
+    ];
+    await show(
+      tester,
+      _Repository(
+        _detail(status: 'FINAL', capacity: 22, count: 22, players: players),
+      ),
+      width: 320,
+      textScale: 1.3,
+    );
+    await tester.tap(find.text('Lineup'));
+    await tester.pumpAndSettle();
+    expect(find.text('11-a-side · 60 min slot'), findsOneWidget);
+    for (final player in players) {
+      expect(find.text(player.displayName), findsOneWidget);
+    }
+    expect(
+      tester.getRect(find.text('WHITE1')).bottom,
+      lessThan(tester.getRect(find.text('WHITE2')).top),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('join opens selection flow without making a booking', (
     tester,
   ) async {
@@ -921,6 +958,7 @@ void main() {
 
 OpenQueueMatchDetail _detail({
   String status = 'OPEN',
+  int capacity = 14,
   int count = 3,
   bool booked = false,
   bool review = false,
@@ -966,7 +1004,7 @@ OpenQueueMatchDetail _detail({
     checkInOpensAt: checkInOpensAt,
     checkInDeadlineAt: checkInDeadlineAt,
     ageLabel: '18+',
-    capacity: 14,
+    capacity: capacity,
     confirmedCount: count,
     participationRulesVersion: configurableMinimum
         ? 's0-configurable-v1'

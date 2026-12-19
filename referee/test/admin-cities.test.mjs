@@ -56,3 +56,15 @@ test("city writes pass only validated values and authenticated actor to the guar
   assert.equal((await api.PUT({ json: async () => ({ ...base, actor_admin_id: "forged" }) }, { params: Promise.resolve({ id: "new-york" }) })).status, 400);
   assert.equal(api.calls.length, 1);
 });
+
+test("cities store refund settings in basis points and can restore published defaults", async () => {
+  const cancellationPolicy = { earlyHours: 48, lateHours: 4.5, earlyRefundBps: 10000, lateRefundBps: 8050, veryLateRefundBps: 0 };
+  const api = route("[id]/route.ts");
+  const save = (policy) => api.PUT({ json: async () => ({ ...base, cancellationPolicy: policy }) }, { params: Promise.resolve({ id: "bahrain" }) });
+  assert.equal((await save(cancellationPolicy)).status, 200);
+  assert.deepEqual(api.calls[0][1].values_to_use.cancellation_policy, cancellationPolicy);
+  assert.equal((await save(null)).status, 200);
+  assert.equal(api.calls[1][1].values_to_use.cancellation_policy, null);
+  assert.equal((await save({ ...cancellationPolicy, lateHours: 49 })).status, 400);
+  assert.equal(api.calls.length, 2);
+});

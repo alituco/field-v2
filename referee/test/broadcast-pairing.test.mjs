@@ -102,7 +102,7 @@ test("revoked provider holds remain visible for administrator cleanup without ad
   assert.equal(device.obsConnected,false);
   assert.equal(device.reservationActive,false);
   assert.equal(device.testCleanupPending,true);
-  assert.ok(calls.some(call => call[1] === "or" && call[2] === "revoked_at.is.null,reservation_active.eq.true,test_input_id.not.is.null"));
+  assert.ok(calls.some(call => call[1] === "or" && call[2] === "revoked_at.is.null,reservation_active.eq.true,test_input_id.not.is.null,replacement_pending.eq.true"));
   assert.equal("test_input_id" in device,false);
 });
 
@@ -140,4 +140,32 @@ test("pairing redemption forwards hashes only and returns no raw capability", as
   assert.ok(!text.includes(token));
   assert.ok(!JSON.stringify(calls).includes(token));
   assert.equal(calls[0][1].pair_code_hash, crypto.createHash("sha256").update("ABCDEFGHJKLM").digest("hex"));
+});
+
+test("QR requests are opaque, expire and cannot be transferred between Field Ops environments", () => {
+  const pairing = load("../src/lib/broadcast-pairing.ts", { "./supabase-admin": {} });
+  const source = ts.transpileModule(readFileSync(new URL("../src/lib/broadcast-link.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  let now = Date.now();
+  vm.runInNewContext(source, {
+    exports, Buffer, Date: class extends Date { static now() { return now; } },
+    process: { env: { SUPABASE_SERVICE_ROLE_KEY: "mock-only-signing-key" } },
+    require: name => name === "node:crypto" ? crypto : pairing,
+  });
+  const origin = "https://ops-staging.field.bh";
+  const digest = pairing.hashBroadcastCredential(token);
+  const result = exports.issueLink(origin, digest, "My laptop");
+  const url = new URL(result.url);
+  const link = new URLSearchParams(url.hash.slice(1)).get("link");
+  assert.equal(url.search, "");
+  assert.ok(!result.url.includes(token) && !result.url.includes(digest));
+  assert.ok(!Buffer.from(link, "base64url").toString().includes(digest));
+  assert.equal(exports.openLink(origin,link).tokenHash, digest);
+  assert.equal(exports.openLink(origin,link).displayName,"My laptop");
+  assert.throws(() => exports.openLink("https://ops.field.bh", link), /invalid or expired/);
+  assert.throws(() => exports.openLink(origin, "A"+link), /invalid or expired/);
+  now += 601000;
+  assert.throws(() => exports.openLink(origin, link), /invalid or expired/);
 });

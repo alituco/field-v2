@@ -18,6 +18,11 @@ function harness(initial = "CLAIMED") {
       eq(key,value) { filters.push([key,value]); return query; },
       is() { return query; },
       update(value) { values = value; return query; },
+      async maybeSingle() {
+        if (filters.some(([key,value]) => command[key] !== value)) return { data: null, error: null };
+        await query;
+        return { data: { ...command }, error: null };
+      },
       async single() {
         if (filters.some(([key,value]) => command[key] !== value)) return { data: null,error: { message: "Not found" } };
         return { data: { ...command }, error: null };

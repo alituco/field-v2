@@ -40,6 +40,7 @@ import type {
   RefereeFixture,
 } from "@/lib/types";
 
+import { StaffAssignment } from "@/components/staff-assignment";
 import styles from "./game-detail.module.css";
 
 const supabase = createSupabaseBrowserClient();
@@ -83,6 +84,7 @@ export default function AdminGameDetailPage() {
 
   useEffect(() => {
     mounted.current = true;
+    if (new URLSearchParams(window.location.search).get("assign") === "1") setAssignReferee(true);
     return () => { mounted.current = false; };
   }, []);
 
@@ -1587,61 +1589,25 @@ function AssignRefereeDialog({ accessToken, detail, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (notice: string) => Promise<void>;
 }) {
-  const [referees, setReferees] = useState<RefereeAssignmentsResponse["referees"]>([]);
-  const [selectedId, setSelectedId] = useState(detail.assignedReferee?.profileId ?? "");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [assignments, setAssignments] = useState<RefereeAssignmentsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void fetchJson<RefereeAssignmentsResponse>("/api/referee/assignments", {
-      headers: auth(accessToken),
-      cache: "no-store",
-    }).then((payload) => setReferees(payload.referees))
-      .catch((loadError) => setError(message(loadError, "Could not load active referees.")))
-      .finally(() => setLoading(false));
+      headers: auth(accessToken), cache: "no-store",
+    }).then(setAssignments)
+      .catch((loadError) => setError(message(loadError, "Could not load active referees.")));
   }, [accessToken]);
-
-  async function save() {
-    setSaving(true); setError(null);
-    try {
-      await fetchJson("/api/referee/assignments", {
-        method: "POST",
-        headers: { ...auth(accessToken), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fixtureId: detail.fixture.id,
-          matchKind: detail.fixture.matchKind,
-          refereeId: selectedId || null,
-        }),
-      });
-      const selected = referees.find((referee) => referee.profileId === selectedId);
-      await onSaved(selected
-        ? `${selected.displayName} is now assigned to this game.`
-        : "The referee assignment was removed.");
-    } catch (saveError) {
-      setError(message(saveError, "Could not update the referee assignment."));
-      setSaving(false);
-    }
-  }
-
+  const game = assignments?.fixtures.find(g => g.id === detail.fixture.id && g.matchKind === detail.fixture.matchKind);
   return (
     <div className={styles.modalBackdrop} role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section aria-modal="true" className={`${styles.modal} ${styles.smallModal}`} role="dialog">
         <header><div><span>MATCH OFFICIAL</span><h2>Assign referee</h2></div><button onClick={onClose}>×</button></header>
-        <p className={styles.modalIntro}>Choose the official for this game without leaving its operations page. Only active referee and admin accounts appear here.</p>
-        {loading ? <LoadingSkeleton label="Loading available referees" layout="form" /> : <label>
-          <span>Assigned official</span>
-          <select autoFocus disabled={loading} onChange={(event) => setSelectedId(event.target.value)} value={selectedId}>
-            <option value="">No referee assigned</option>
-            {referees.map((referee) => (
-              <option key={referee.profileId} value={referee.profileId}>
-                {referee.displayName} · {referee.phone} · {humanize(referee.role)}
-              </option>
-            ))}
-          </select>
-        </label>}
-        {error ? <p className={styles.modalError}>{error}</p> : null}
-        <footer><button className={styles.cancelButton} disabled={saving} onClick={onClose}>Close</button><button className={styles.primaryButton} disabled={loading || saving || selectedId === (detail.assignedReferee?.profileId ?? "")} onClick={() => void save()}>{saving ? "Saving…" : "Save assignment"}</button></footer>
+        {error ? <p className={styles.modalError}>{error}</p>
+          : !assignments ? <LoadingSkeleton label="Loading available referees" layout="form" />
+          : game && canAssignReferee(game.status)
+            ? <StaffAssignment game={game} accessToken={accessToken} referees={assignments.referees} onSaved={onSaved} />
+            : <p className={styles.modalError}>This game is unavailable for assignment.</p>}
       </section>
     </div>
   );
@@ -2032,7 +1998,7 @@ function GameDetailSkeleton() {
 }
 
 function canManageReserves(status: string) { return ["OPEN", "FULL", "SCHEDULED"].includes(status); }
-function canAssignReferee(status: string) { return ["OPEN", "FULL", "SCHEDULED"].includes(status); }
+function canAssignReferee(status: string) { return ["OPEN", "FULL", "SCHEDULED", "LIVE"].includes(status); }
 function canCancelGame(status: string) { return !["FINAL", "CANCELLED"].includes(status); }
 
 function confirmedCount(detail: AdminGameDetail) {

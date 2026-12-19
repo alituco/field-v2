@@ -21,14 +21,14 @@ select set_config('field.match_resolution_control_plane','on',true);
 create function pg_temp.expect(condition boolean,message text) returns void language plpgsql as $$
 begin if condition is distinct from true then raise exception 'Season rewards verification: %',message; end if; end;
 $$;
-create function pg_temp.play_reward_game(player uuid,opponent uuid,played_at timestamptz,role text,scored integer,conceded integer)
+create function pg_temp.play_reward_game(player uuid,opponent uuid,played_at timestamptz,role text,scored integer,conceded integer,market text default 'phoenix')
 returns uuid language plpgsql as $$
 declare game uuid; player_sr integer; opponent_sr integer; opposite_role text:=case when role='GK' then 'ATT' else 'GK' end; i integer;
 begin
   select skill_rating into player_sr from public.fieldrush_player_rating_tracks where profile_id=player and rating_track=public.fieldrush_rating_track(role);
   select skill_rating into opponent_sr from public.fieldrush_player_rating_tracks where profile_id=opponent and rating_track=public.fieldrush_rating_track(opposite_role);
   insert into public.open_queue_games(status,venue,starts_at,ends_at,price_fils,white_score,black_score,market_city_id)
-  values('OPEN','Isolated season reward regression',played_at,played_at+interval '1 hour',0,scored,conceded,'phoenix') returning id into game;
+  values('OPEN','Isolated season reward regression',played_at,played_at+interval '1 hour',0,scored,conceded,market) returning id into game;
   insert into public.open_queue_bookings(game_id,profile_id,role,team,status,played,player_rating_at_booking,rating_at_team_assignment,rating_at_match_start,amount_paid_fils,base_amount_fils,payment_method)
   values(game,player,role,'WHITE','CONFIRMED',true,player_sr,player_sr,player_sr,0,0,'FREE'),
     (game,opponent,opposite_role,'BLACK','CONFIRMED',true,opponent_sr,opponent_sr,opponent_sr,0,0,'FREE');
@@ -117,61 +117,61 @@ begin
   begin perform public.admin_save_fieldrush_season(admin_id,season_id,'{"label":"Injected","unexpected":true}',2);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'unknown season settings rejected');
-  season:=public.admin_save_fieldrush_season(admin_id,'s0','{"label":"Changed"}',1);
-  perform pg_temp.expect(season->>'label'='Changed' and season->>'revision'='2','past season display names may be changed without changing ranking dates or qualification');
-  perform pg_temp.expect(public.get_fieldrush_season_rewards(season_id,'phoenix','OUTFIELD') is null,'private drafts never advertised');
+  season:=public.admin_save_fieldrush_season(admin_id,'s0','{"label":"Changed"}',(select revision from public.fieldrush_seasons where id='s0'));
+  perform pg_temp.expect(season->>'label'='Changed' and (season->>'revision')::integer>=2,'past season display names may be changed without changing ranking dates or qualification');
+  perform pg_temp.expect(public.get_fieldrush_season_rewards(season_id,'global','OUTFIELD') is null,'private drafts never advertised');
   payload:=public.admin_list_fieldrush_seasons(admin_id);
   perform pg_temp.expect(payload->>'today'=(now() at time zone 'America/Phoenix')::date::text,'admin date boundary supplied by database');
   perform pg_temp.expect(exists(select 1 from jsonb_array_elements(payload->'seasons') s where s->>'id'=season_id and (s->>'editable')::boolean),'draft future season editable');
 
-  reward:=public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','OUTFIELD','{}','PUBLISH',null,1);
+  reward:=public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','OUTFIELD','{}','PUBLISH',null,1);
   perform pg_temp.expect(reward->>'status'='PUBLISHED' and reward->>'first_prize_cents'='15000' and reward->>'second_prize_cents'='10000' and reward->>'third_prize_cents'='5000','explicit publish uses full USD default prize amounts');
-  payload:=public.get_fieldrush_season_rewards(season_id,'phoenix','OUTFIELD');
+  payload:=public.get_fieldrush_season_rewards(season_id,'global','OUTFIELD');
   perform pg_temp.expect(payload->>'minimum_rated_games'='3' and jsonb_array_length(payload->'prize_players')=0 and payload->>'total_qualified'='0','zero-ranked prize rows have zero fake winners');
-  perform pg_temp.expect(public.get_fieldrush_season_rewards(season_id,null,'OUTFIELD') is null,'global does not borrow city cash prizes');
+  perform pg_temp.expect(public.get_fieldrush_season_rewards(season_id,'phoenix','OUTFIELD') is null,'city rankings never carry a competing cash prize');
   rejected:=false;
   begin perform public.admin_save_fieldrush_season(admin_id,season_id,'{"minimum_rated_games":4}',2);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'published prizes lock promised qualification and dates');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','OUTFIELD','{"first_prize_cents":100}','SAVE',null,2);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','OUTFIELD','{"first_prize_cents":100}','SAVE',null,2);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'published prizes cannot be silently overwritten');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','OUTFIELD','{"first_prize_cents":20000}','CORRECT','short',2);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','OUTFIELD','{"first_prize_cents":20000}','CORRECT','short',2);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'published correction requires meaningful reason');
-  reward:=public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','OUTFIELD','{"first_prize_cents":20000}','CORRECT','Correct approved first-place cash amount.',2);
+  reward:=public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','OUTFIELD','{"first_prize_cents":20000}','CORRECT','Correct approved first-place cash amount.',2);
   perform pg_temp.expect(reward->>'revision'='3' and reward->>'status'='PUBLISHED','audited correction stays published and advances revision');
   perform pg_temp.expect(exists(select 1 from public.fieldrush_season_audit_events a where a.season_id='reward-regression' and a.action='REWARD_CORRECTED'
     and a.before_state->>'first_prize_cents'='15000' and a.after_state->>'first_prize_cents'='20000'
     and a.reason='Correct approved first-place cash amount.' and a.actor_admin_id=admin_id),'correction records actor, reason and full before/after amounts');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','OUTFIELD','{}','CORRECT','Concurrent stale save must fail.',2);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','OUTFIELD','{}','CORRECT','Concurrent stale save must fail.',2);
   exception when serialization_failure then rejected:=true; end;
   perform pg_temp.expect(rejected,'stale prize revision rejected');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(alpha,season_id,'phoenix','GOALKEEPER','{}','PUBLISH',null,1);
+  begin perform public.admin_save_fieldrush_season_reward(alpha,season_id,'global','GOALKEEPER','{}','PUBLISH',null,1);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'non-admin cannot publish prizes');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','GOALKEEPER','{"currency":"BHD"}','SAVE',null,1);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','GOALKEEPER','{"currency":"BHD"}','SAVE',null,1);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'USD cannot be changed or unknown keys accepted');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','GOALKEEPER','{"first_prize_cents":-1}','SAVE',null,1);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','GOALKEEPER','{"first_prize_cents":-1}','SAVE',null,1);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'negative prize amounts rejected');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','GOALKEEPER','{"first_prize_cents":1.5}','SAVE',null,1);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','GOALKEEPER','{"first_prize_cents":1.5}','SAVE',null,1);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'fractional cents rejected');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','GOALKEEPER','{"first_prize_cents":"15000"}','SAVE',null,1);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','GOALKEEPER','{"first_prize_cents":"15000"}','SAVE',null,1);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'string amounts rejected rather than coerced');
   rejected:=false;
-  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','GOALKEEPER','{"first_prize_cents":100000001}','SAVE',null,1);
+  begin perform public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','GOALKEEPER','{"first_prize_cents":100000001}','SAVE',null,1);
   exception when raise_exception then rejected:=true; end;
   perform pg_temp.expect(rejected,'unbounded prize amounts rejected');
 
@@ -183,12 +183,13 @@ begin
     for j in 1..case when i=5 then 2 else 3 end loop
       goal:=pg_temp.play_reward_game(member,opponent,(day_one+i*4+j)+time '18:00','ATT',
         case when j<>1 then 0 when i=1 then 2 when i=5 then 3 else 1 end,
-        case when j<>1 then 0 when i=1 then 5 when i=4 then 2 else 0 end);
+        case when j<>1 then 0 when i=1 then 5 when i=4 then 2 else 0 end,
+        case when i=2 then 'bahrain' else 'phoenix' end);
       if i=1 and j=1 then first_game:=goal; end if;
     end loop;
   end loop;
   update public.fieldrush_player_rating_tracks set skill_rating=1500 where profile_id=any(members[1:5]) and rating_track='OUTFIELD';
-  payload:=public.list_fieldrush_rating_page('CITY','phoenix','OUTFIELD',day_one,day_one+89,0,20);
+  payload:=public.list_fieldrush_rating_page('GLOBAL',null,'OUTFIELD',day_one,day_one+89,0,20);
   perform pg_temp.expect(not exists(select 1 from jsonb_array_elements(payload->'players') p where p->>'profile_id'=two_games::text),
     'season ranking honors its configured three-game minimum');
   perform pg_temp.expect(payload#>>'{players,0,profile_id}'=alpha::text,'more individual goals beats lower conceded/name');
@@ -196,18 +197,20 @@ begin
   perform pg_temp.expect(payload#>>'{players,3,profile_id}'=delta::text,'fewer goals conceded beats alphabetical name');
   perform pg_temp.expect(fieldrush_rating_private.public_rating_state(two_games,'OUTFIELD')->>'rating_visible'='true',
     'a calibrated two-game player keeps visible SR despite not qualifying this season');
-  payload:=public.get_fieldrush_season_rewards(season_id,'phoenix','OUTFIELD');
+  payload:=public.get_fieldrush_season_rewards(season_id,'global','OUTFIELD');
+  perform pg_temp.expect(payload#>>'{prize_players,0,primary_city_id}'='phoenix' and payload#>>'{prize_players,1,primary_city_id}'='bahrain',
+    'both cities compete for the same prize places');
   perform pg_temp.expect(payload->>'total_qualified'='4' and jsonb_array_length(payload->'prize_players')=3,'prize qualification filtered on server with three winners maximum');
   perform pg_temp.expect(payload#>>'{prize_players,0,profile_id}'=alpha::text and payload#>>'{prize_players,0,rank}'='1'
     and payload#>>'{prize_players,0,leaderboard_rank}'='1','prize and season ranking share the configured qualification minimum');
   perform pg_temp.expect(payload#>>'{current_player,profile_id}'=alpha::text and payload#>>'{next_player,profile_id}'=beta::text,'real current/next qualifiers returned for honest SR-gap copy');
   perform set_config('request.jwt.claim.sub',two_games::text,true);
-  payload:=public.get_fieldrush_season_rewards(season_id,'phoenix','OUTFIELD');
+  payload:=public.get_fieldrush_season_rewards(season_id,'global','OUTFIELD');
   perform pg_temp.expect(payload->'current_player'='null'::jsonb and payload->'next_player'='null'::jsonb,'calibrated but season-unqualified user never represented as a winner');
   perform set_config('request.jwt.claim.sub',alpha::text,true);
   -- Audit events must not add a second scorer count for the same real goal.
   insert into public.open_queue_events(game_id,event_type,team,profile_id,minute) values(first_game,'GOAL','WHITE',beta,5);
-  payload:=public.list_fieldrush_rating_page('CITY','phoenix','OUTFIELD',day_one,day_one+89,0,20);
+  payload:=public.list_fieldrush_rating_page('GLOBAL',null,'OUTFIELD',day_one,day_one+89,0,20);
   perform pg_temp.expect(payload#>>'{players,1,profile_id}'=beta::text,'goal event log is not counted as a scored goal');
 
   -- The same person can lead both roles. Keeper pool has exactly two eligible
@@ -218,12 +221,12 @@ begin
   end loop;
   update public.fieldrush_player_rating_tracks set skill_rating=1600 where profile_id=alpha and rating_track='GOALKEEPER';
   update public.fieldrush_player_rating_tracks set skill_rating=1100 where profile_id=opponent;
-  reward:=public.admin_save_fieldrush_season_reward(admin_id,season_id,'phoenix','GOALKEEPER','{}','PUBLISH',null,1);
-  payload:=public.get_fieldrush_season_rewards(season_id,'phoenix','GOALKEEPER');
+  reward:=public.admin_save_fieldrush_season_reward(admin_id,season_id,'global','GOALKEEPER','{}','PUBLISH',null,1);
+  payload:=public.get_fieldrush_season_rewards(season_id,'global','GOALKEEPER');
   perform pg_temp.expect(jsonb_array_length(payload->'prize_players')=2 and payload->>'total_qualified'='2','two qualifiers leave third cash place open');
   perform pg_temp.expect(payload->>'first_prize_cents'='15000' and payload->>'second_prize_cents'='10000' and payload->>'third_prize_cents'='5000','unfilled third place does not change full first/second prizes');
   perform pg_temp.expect(payload#>>'{prize_players,0,profile_id}'=alpha::text,'same player eligible to win both role pools');
-  payload:=public.get_fieldrush_season_rewards(season_id,'phoenix','OUTFIELD');
+  payload:=public.get_fieldrush_season_rewards(season_id,'global','OUTFIELD');
   perform pg_temp.expect(payload#>>'{prize_players,0,profile_id}'=alpha::text,'keeper qualification does not remove outfield prize eligibility');
 
   -- Date edits are authoritative and permit intentional gaps, not overlaps.

@@ -333,7 +333,7 @@ class _OpenQueueBookingScreenState extends State<OpenQueueBookingScreen> {
           '+${preview.strikeDelta} reliability ${preview.strikeDelta == 1 ? 'strike' : 'strikes'}',
         if (preview.depositForfeited) 'Reliability deposit forfeited',
       ];
-      final explanation = preview.explanation?.trim();
+      final explanation = preview.displayExplanation?.trim();
       final confirmed = await showFieldConfirmDialog(
         context: context,
         icon: Icons.event_busy_rounded,

@@ -8,6 +8,7 @@ import '../auth/fieldrush_auth_theme.dart';
 import '../core/user_facing_error.dart';
 import '../core/read_timeout.dart';
 import '../legal/fieldrush_policy_links.dart';
+import '../payments/checkout_activity.dart';
 import '../payments/fieldrush_embedded_payment.dart';
 import '../payments/payment_service.dart';
 import '../notifications/fieldrush_push.dart';
@@ -190,9 +191,13 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
     return null;
   }
 
+  // Includes the post-payment recovery, cancellation and refund screens.
+  late final VoidCallback _finishCheckout;
+
   @override
   void initState() {
     super.initState();
+    _finishCheckout = CheckoutActivity.begin();
     _load();
   }
 
@@ -203,6 +208,7 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
     _refundTimer?.cancel();
     _paymentSession?.removeListener(_paymentChanged);
     _paymentSession?.dispose();
+    _finishCheckout();
     super.dispose();
   }
 
@@ -467,8 +473,9 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
         if (!shown.hasSameCheckoutTermsAs(latest)) {
           setState(() {
             _preview = latest;
-            _error =
-                'Your booking terms changed. Review the updated total and deposit, then confirm again.';
+            _error = shown.cancellationPolicy != latest.cancellationPolicy
+                ? 'Your booking terms changed. Review the refund policy and total, then confirm again.'
+                : 'Your booking terms changed. Review the updated total and deposit, then confirm again.';
           });
           await _replacePaymentSession(latest, ++_loadGeneration);
           return;
@@ -1142,7 +1149,12 @@ class _FieldrushCheckoutSheetState extends State<FieldrushCheckoutSheet> {
                       style: bookingText(12),
                     ),
                   const SizedBox(height: 9),
-                  if (_refund == null) const FieldrushRefundPolicyNotice(),
+                  if (_refund == null &&
+                      preview != null &&
+                      preview.matchFeeFils > 0)
+                    FieldrushRefundPolicyNotice(
+                      policy: preview.cancellationPolicy,
+                    ),
                   if (_refund == null) ...[
                     const SizedBox(height: 7),
                     FieldrushBookingPolicyNotice(

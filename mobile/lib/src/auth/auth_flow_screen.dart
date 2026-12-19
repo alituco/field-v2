@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/user_facing_error.dart';
+import 'auth_digits.dart';
 import 'auth_repository.dart';
 import 'date_of_birth.dart';
 import 'onboarding_status.dart';
@@ -995,7 +996,10 @@ class _PhoneStepBody extends StatelessWidget {
                   keyboardType: TextInputType.phone,
                   textInputAction: TextInputAction.done,
                   autofillHints: const [AutofillHints.telephoneNumber],
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  inputFormatters: [
+                    const AuthDigitFormatter(),
+                    FilteringTextInputFormatter.digitsOnly,
+                  ],
                   onChanged: (value) {
                     final digits = value.replaceAll(RegExp(r'\D'), '');
                     final clipped = digits.length > country.maxDigits
@@ -1208,7 +1212,10 @@ class _OtpStepBody extends StatelessWidget {
                     textInputAction: TextInputAction.done,
                     autofillHints: const [AutofillHints.oneTimeCode],
                     maxLength: 6,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: [
+                      const AuthDigitFormatter(),
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
                     onChanged: (_) => onChanged(),
                     onSubmitted: (_) => onChanged(),
                     decoration: const InputDecoration(

@@ -9,7 +9,7 @@ export function isDesktopDocument(value) {
 
 export function trustedUploadUrl(value) {
   const url = new URL(value);
-  if (url.protocol !== 'https:' || url.hostname !== 'upload.videodelivery.net' ||
+  if (url.protocol !== 'https:' || !['upload.videodelivery.net', 'upload.cloudflarestream.com'].includes(url.hostname) ||
       url.port || url.username || url.password || url.hash || url.pathname === '/') {
     throw new Error('The recording upload destination is not trusted.');
   }

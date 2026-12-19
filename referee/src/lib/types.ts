@@ -37,6 +37,8 @@ export type BroadcastStatus =
   | "ERROR";
 
 export type FixtureBroadcastState = {
+  attemptId?: string | null;
+  needsReview?: boolean;
   matchKind?: MatchKind;
   fixtureId: string;
   openQueueGameId?: string | null;
@@ -85,6 +87,13 @@ export type Clan = {
 
 export type Player = {
   id: string;
+  /** Confirmed Solo booking, distinct from previous bookings by the same player. */
+  bookingId?: string;
+  /** Assigned Solo pre-kickoff data. Absence of an attendance record is unknown. */
+  isCheckedIn?: boolean;
+  currentSr?: number | null;
+  /** Game-local grouping key for confirmed members of an accepted party. */
+  partyId?: string | null;
   clanId: string;
   role: string;
   displayName: string;
@@ -263,6 +272,8 @@ export type RefereeFixture = {
   minimumPlayers?: number;
   participationRulesVersion?: string;
   capacity?: number;
+  /** Per-side targets for filling vacancies before a referee moves any outfielders. */
+  outfieldSlots?: { DEF: number; ATT: number };
   matchKind: MatchKind;
   id: string;
   status: FixtureStatus;
@@ -322,6 +333,12 @@ export type RefereeListItem = {
 };
 
 export type AssignableFixture = {
+  revision?: string | null;
+  cameraLabel?: string | null;
+  paired?: boolean;
+  timezone?: string;
+  fieldId?: string | null;
+  city?: string | null;
   matchKind: MatchKind;
   id: string;
   status: FixtureStatus;

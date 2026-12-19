@@ -192,3 +192,65 @@ test("progress, match labels and errors are plain text rather than executable ma
   }
   expect(await page.evaluate(() => "__injected" in window)).toBe(false);
 });
+
+test("staging cannot switch to production and supports QR pairing with a manual fallback", async ({ page }) => {
+  await setup(page);
+  await push(page, { pairing: null, stagingOnly: true, development: false, platform: "win32" });
+  await expect(page.locator("#server")).toBeDisabled();
+  await expect(page.locator("#version")).toContainText("Windows");
+  await page.getByRole("button", { name: "Show pairing QR code" }).click();
+  await push(page, { link: { image: "data:image/png;base64,AA==", expiresAt: "2030-01-02T18:00:00.000Z" } });
+  await expect(page.locator("#qr")).toBeVisible();
+  await expect(page.locator("#code-entry")).toBeHidden();
+  await page.getByRole("button", { name: "Use a code instead" }).click();
+  await push(page, { link: null });
+  await page.locator("#pair-code").fill("ABCD-EFGH-JKLM");
+  await page.getByRole("button", { name: "Pair laptop", exact: true }).click();
+  expect(await actionNames(page)).toEqual(["show-link", "close-link", "pair"]);
+});
+
+test("saved games display venue-local time and switching is locked during a private recording", async ({ page }) => {
+  await setup(page);
+  const game = { ...initialState.pairing, city: "Bahrain", pitch: "Pitch 2", venue: "Arena",
+    startsAt: "2030-01-01T17:30:00Z", timezone: "Asia/Bahrain" };
+  await push(page, {
+    pairing: game, reachable: false, prepared: { allowed: true, prepared: true },
+    preparedGames: [{ ...game, city: "Phoenix", pitch: "Pitch 1", timezone: "America/Phoenix", deviceKey: "other-laptop" }],
+    remainingMinutes: 326,
+  });
+  await expect(page.locator("#match-details")).toContainText("Bahrain · Arena · Pitch 2");
+  await expect(page.locator("#match-details")).toContainText("8:30 PM");
+  await expect(page.locator("#game-list")).toContainText("Phoenix · Arena · Pitch 1");
+  await expect(page.locator("#game-list")).toContainText("10:30 AM");
+  await expect(page.locator("#next-step")).toHaveText("Record only");
+  await page.locator("#record-locally").click();
+  await push(page, { status: { ...initialState.status, recording: true, recordingMs: 3702000, offlineRecording: true } });
+  await expect(page.locator("#capture-game")).toContainText("Pitch 2");
+  await expect(page.locator("#capture-details")).toContainText("01:01:42");
+  await expect(page.locator("#capture-details")).toContainText("326 min");
+  await expect(page.locator("#game-list button")).toBeDisabled();
+  await expect(page.locator("#save-game")).toBeDisabled();
+  await expect(page.locator("#stop-local")).toBeEnabled();
+  await push(page, { reachable: true });
+  await expect(page.locator("#capture-details")).toContainText("Use Start Stream in Field Ops");
+  expect(await actionNames(page)).toEqual(["record-locally"]);
+  await page.locator("#stop-local").click();
+  await push(page, { status: initialState.status });
+  await page.locator("#game-list button").click();
+  expect(await actionNames(page)).toEqual(["record-locally", "stop-local", "select-game"]);
+});
+
+test("review-only jobs survive a pairing change and expose no publication button", async ({ page }) => {
+  await setup(page);
+  const job = { id: "job-1", label: "Pitch 1 · Bahrain", fileName: "game.mkv", status: "PAUSED" };
+  await push(page, { pairing: null, jobs: [job] });
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await push(page, { pairing: initialState.pairing, jobs: [{ ...job, status: "PENDING_REVIEW" }] });
+  await expect(page.locator("#jobs")).toContainText("Awaiting admin review");
+  await expect(page.locator("#jobs button")).toHaveCount(1);
+  await expect(page.locator("#jobs button")).toHaveText("Locate original");
+  await push(page, { jobs: [{ ...job, status: "REJECTED", reason: "Wrong pitch" }] });
+  await expect(page.locator("#jobs")).toContainText("Wrong pitch");
+  await expect(page.getByRole("button", { name: /publish|attach|replace replay/i })).toHaveCount(0);
+  expect(await actionNames(page)).toEqual(["job-action"]);
+});

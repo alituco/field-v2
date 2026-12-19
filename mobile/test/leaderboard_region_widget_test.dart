@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   for (final region in <String?>['phoenix', 'bahrain', null]) {
-    testWidgets('Phoenix ladder never changes legacy profile region $region', (
+    testWidgets('Global ladder never changes legacy profile region $region', (
       tester,
     ) async {
       final rankings = _Rankings();
@@ -29,8 +29,8 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(rankings.requestedRegion, 'phoenix');
-      expect(find.text('Phoenix, AZ'), findsOneWidget);
+      expect(rankings.requestedRegion, 'global');
+      expect(find.text('Global'), findsOneWidget);
       expect(find.text('Your standing is unavailable'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

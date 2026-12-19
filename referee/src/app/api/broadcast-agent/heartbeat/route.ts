@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getBroadcastAgentContext } from "@/lib/broadcast-pairing";
+import { broadcastChecks, getBroadcastAgentContext } from "@/lib/broadcast-pairing";
 import { syncBroadcastFromCloudflare } from "@/lib/broadcasts";
 import { syncOpenQueueBroadcastFromCloudflare } from "@/lib/broadcasts";
 
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     }
     const obsConnected = body.obsConnected === true;
     const obsStreaming = body.obsStreaming === true;
-    const errorMessage = body.errorMessage?.trim() || null;
+    const errorMessage = body.errorMessage?.trim().slice(0, 320) || null;
     const status = errorMessage
       ? "ERROR"
       : obsStreaming
@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
         current_open_queue_game_id: body.currentOpenQueueGameId || null,
         last_seen_at: new Date().toISOString(),
         error_message: errorMessage,
-        metadata: body.metadata ?? {},
+        metadata: broadcastChecks(body.metadata),
       },
     ).eq("device_key", configuredKey);
     if (error) throw new Error(`Could not save broadcaster heartbeat: ${error.message}`);

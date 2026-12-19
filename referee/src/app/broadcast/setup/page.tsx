@@ -1,20 +1,22 @@
 import styles from "@/components/broadcaster-laptop-panel.module.css";
+import { BroadcasterDownload } from "@/components/broadcaster-download";
 
 export default function BroadcastSetupPage() {
   return (
     <main className={styles.guide}>
       <a className={styles.guideLink} href="/">← Back to match day</a>
-      <h1>Your pitch. Live.</h1>
-      <p>Set up your Mac and Osmo before the match, then manage the stream from your phone.</p>
+      <h1>Set up your pitch</h1>
+      <p>Use one laptop and one Fieldrush camera per pitch. Your phone controls the game. Start the match clock at kickoff even if the camera is unavailable.</p>
+      <BroadcasterDownload />
       <ol className={styles.steps}>
-        <li><h2>Set up the Mac</h2><p>Open Fieldrush Broadcaster and follow its OBS setup instructions. Use the Fieldrush app supplied by your organizer. Connect the Mac to power and reliable internet, and keep the lid open during the game.</p></li>
-        <li><h2>Connect your Osmo by USB-C</h2><p>Use a USB-C data cable and choose Webcam mode on the camera if prompted. Select the Osmo in Fieldrush Broadcaster, then check that the preview shows the whole pitch. Your Osmo model must support webcam mode.</p></li>
-        <li><h2>Check the field sound</h2><p>Select the microphone carrying your camera or field audio. Speak near it and check that the audio meter moves. Keep the laptop speakers muted to prevent an echo. If the Osmo does not appear as an audio input, use a connected microphone and test it first.</p></li>
-        <li><h2>Pair it with your match</h2><p>On your phone, sign in to Match day and select your assigned game. In Fieldrush Broadcaster on the Mac, select Production or Staging to match the site on your phone. Open More → Camera and broadcast → Create pairing code on your phone, then enter that code on the Mac. The code works once and expires after ten minutes.</p></li>
-        <li><h2>Check recording, then go live</h2><p>Complete the readiness checks on the Mac, including camera, sound, recording space, and OBS connection. Start the stream from your phone and confirm that the video reaches the live player. Start the match clock separately at kickoff.</p></li>
-        <li><h2>Finish and hand over</h2><p>Check that the stream has stopped and the recording has saved before closing the Mac. If the internet dropped, keep the complete local recording and use Recover recording in Fieldrush Broadcaster. Preview the uploaded video before choosing to replace the replay. Finish recovery before the 24-hour pairing expires or you disconnect the Mac. Then disconnect before handing it to the next referee.</p></li>
+        <li><h2>Prepare your laptop</h2><p>Install Fieldrush Broadcaster and <a href="https://obsproject.com/download">OBS Studio</a>. Connect power and keep the lid open. Close other camera apps. Run a practice recording and check playback before leaving home.</p></li>
+        <li><h2>Connect the camera</h2><p>Use a USB data cable and choose webcam mode. Select the camera and microphone. Check the entire pitch is visible and speak near the mic to test sound. Mute the laptop speakers.</p></li>
+        <li><h2>Pair each game while online</h2><p>Sign in to Field Ops on your phone. Select an assigned game and open Camera setup &amp; stream. Scan the laptop QR code, then confirm the city, pitch and kickoff. Or enter a one-time code on the laptop within ten minutes. Prepare each game for offline recording before leaving reliable Wi-Fi.</p></li>
+        <li><h2>Check the stream</h2><p>Test recording space, camera, audio and the private connection on the laptop. Select the right game on both devices. Start the stream from your phone and check the live player and scoreboard. Keep the laptop open during the match.</p></li>
+        <li><h2>If something fails</h2><p>With poor internet, use local recording on the prepared laptop. Keep your phone online for the clock and score. If you change phones, sign back in. If the laptop fails, choose Replace laptop and wait for confirmation before pairing another one.</p></li>
+        <li><h2>Keep the backup</h2><p>Confirm that recording has stopped and the file is saved. Reconnect to upload any offline or interrupted recording. You can prepare the next game while uploads finish. An admin reviews recovery uploads before publication. Keep the original until the correct replay is published.</p></li>
       </ol>
-      <aside className={styles.guideNote}>A pairing belongs to one match and expires after 24 hours. Use a fresh code for the next match. Camera settings and local recordings remain on the Mac, so check the selected camera and microphone whenever using shared equipment.</aside>
+      <aside className={styles.guideNote}>Pairing lasts up to 24 hours and covers one game. When handing over a shift, ask an admin to reassign the match. Keep staff accounts and one-time codes private.</aside>
     </main>
   );
 }

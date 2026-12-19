@@ -3,17 +3,22 @@ import { serverOrigin, PRODUCTION_ORIGIN } from './agent-client.mjs';
 
 // The local OBS password and laptop name remain shared. Applied camera/folder
 // settings must follow their OBS profile, as must credentials and recovery.
-const scopedKeys = ['workspaceId', 'obsState', 'pairing', 'pendingPair', 'pendingAck',
+const scopedKeys = ['workspaceId', 'obsState', 'pairing', 'pendingPair', 'pendingAck', 'pendingLink', 'selectedOffline', 'preparedGames', 'uploadGrants', 'jobs', 'gaps', 'quality',
   'lastCommand', 'lastStreamTest', 'lastLocalTest', 'recovery', 'cameraId', 'microphoneId', 'recordingDirectory'];
 
 function profile(value, server, legacy = false) {
   const result = Object.fromEntries(scopedKeys.map(key => [key, structuredClone(value[key] ?? null)]));
   result.workspaceId ||= randomUUID();
   result.obsState ||= { workspaceId: result.workspaceId };
-  for (const key of ['pairing', 'pendingPair', 'recovery']) {
+  for (const key of ['pairing', 'pendingPair', 'pendingLink', 'selectedOffline', 'recovery']) {
     if (!result[key]) continue;
     if (!result[key].server && legacy && server !== PRODUCTION_ORIGIN) result[key].server = server;
     if (result[key].server !== server) throw new Error('Saved match credentials belong to a different environment. Keep the saved setup and contact the organizer.');
+  }
+  for (const collection of [result.preparedGames, result.uploadGrants, result.jobs]) {
+    if (collection && (!Array.isArray(collection) || collection.some(item => item.server !== server))) {
+      throw new Error('Saved recordings or credentials belong to a different environment.');
+    }
   }
   return result;
 }
@@ -31,7 +36,7 @@ export async function initializeEnvironment(store, development = false) {
 }
 
 export function assertEnvironmentSwitchable(value, status, owned) {
-  if (value.pairing) throw new Error('Forget the current pairing before changing environments.');
+  if (value.pairing || value.selectedOffline || value.pendingLink) throw new Error('Forget the current pairing before changing environments.');
   if (status.streaming || status.recording || owned.target || owned.testStream || owned.localTest ||
       owned.recordingOwned || owned.streamingOwned || owned.outputSessionId || owned.recordIntent || owned.streamIntent) {
     throw new Error('Reconnect OBS and stop the video and recording before changing environments.');

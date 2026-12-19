@@ -31,6 +31,7 @@ class FieldrushModal extends StatelessWidget {
     this.description,
     this.eyebrow,
     this.headerAction,
+    this.compactHeader = false,
     this.content,
     this.actions = const [],
   });
@@ -39,6 +40,7 @@ class FieldrushModal extends StatelessWidget {
   final String? description;
   final String? eyebrow;
   final Widget? headerAction;
+  final bool compactHeader;
   final Widget? content;
   final List<Widget> actions;
 
@@ -198,7 +200,14 @@ class FieldrushModal extends StatelessWidget {
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(child: Text(title, style: titleStyle)),
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    style: compactHeader
+                                        ? titleStyle.copyWith(height: 1)
+                                        : titleStyle,
+                                  ),
+                                ),
                                 if (headerAction case final action?) action,
                               ],
                             ),
@@ -210,7 +219,7 @@ class FieldrushModal extends StatelessWidget {
                         ),
                       ),
                       if (content case final body?) ...[
-                        const SizedBox(height: 16),
+                        SizedBox(height: compactHeader ? 14 : 16),
                         body,
                       ],
                       if (actions.isNotEmpty) ...[

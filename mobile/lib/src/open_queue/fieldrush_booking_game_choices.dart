@@ -218,7 +218,7 @@ class FieldrushBookingGameRow extends StatelessWidget {
                   if (showLocationAndTime || sooner) ...[
                     const SizedBox(height: 5),
                     Text(
-                      'Check-in ${game.displayTimeLabel} · ${game.venue} · ${game.priceLabel}',
+                      'Check-in ${game.displayTimeLabel} · ${game.venue} · ${game.priceLabel} · ${game.capacity ~/ 2}v${game.capacity ~/ 2}',
                       style: bookingText(11).copyWith(height: 1.35),
                     ),
                   ],

@@ -275,3 +275,19 @@ test("edit preview does not promise duplicate games or skipped dates", async ({ 
   await expect(preview.getByText("Sat, Oct 24, 2026", { exact: true })).toHaveCount(0);
   await expect(preview.getByText("Sat, Oct 31, 2026", { exact: true })).toBeVisible();
 });
+
+test("recurring games allow larger formations and switching back to inherited cancellation terms", async ({ page }) => {
+  const cancellationOverride = { earlyHours: 48, lateHours: 12, earlyRefundBps: 10000, lateRefundBps: 7500, veryLateRefundBps: 0 };
+  const writes = await mockAdmin(page, { schedules: [{ ...sampleSchedule, participationRulesVersion: "s0-configurable-v1", cancellationOverride }] });
+  await page.goto("/admin/schedules");
+  await page.getByRole("button", { name: "Edit schedule" }).click();
+  await page.getByLabel("Team size").selectOption("11");
+  await page.getByLabel("Minimum players (both teams)").fill("21");
+  await expect(page.getByLabel("Early cutoff (hours before kickoff)")).toHaveValue("48");
+  await page.getByLabel("Player cancellation refunds", { exact: true }).selectOption("inherit");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => writes[0]?.body).toMatchObject({
+    minimumPlayers: 21, goalkeepersPerSide: 1, defendersPerSide: 3, attackersPerSide: 7, cancellationOverride: null,
+  });
+  await expect(page.getByText(/minimum · 22 maximum/)).toBeVisible();
+});

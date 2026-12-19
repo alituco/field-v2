@@ -108,6 +108,98 @@ begin
   perform pg_temp.minimum_expect(exists(select 1 from public.game_schedule_occurrences o join public.open_queue_games g on g.id=o.game_id
     where o.schedule_id=schedule and g.participation_rules_version='s0-standard-v1' and g.minimum_players=10),'existing schedule generated games keep standard rules');
   perform pg_temp.minimum_reject(format('select public.admin_save_game_schedule(%L,%L,''{"minimum_players":2}''::jsonb)',admin_id,schedule),'Create a new schedule');
+  -- Exercise saved sizes, the recurring writer, kickoff and replayed rating
+  -- evidence through the same entry points as the admin and referee apps.
+  declare
+    side_size integer;
+    slot integer;
+    kickoff timestamptz;
+    assigned uuid[];
+  begin
+    perform pg_temp.minimum_reject('select public.assert_fieldrush_solo_formation(1,1,2)','4 to 10');
+    perform pg_temp.minimum_reject('select public.assert_fieldrush_solo_formation(1,5,6)','4 to 10');
+    perform pg_temp.minimum_reject('select public.assert_fieldrush_solo_formation(2,3,3)','1 keeper');
+    perform pg_temp.minimum_reject(format(
+      'select public.admin_create_open_queue_game_with_minimum(%L,%L,now()+interval ''1 day'',0,''18+'',60,1,5,1,2,2,11)',
+      admin_id,field),'from 2 to 10');
+    perform pg_temp.minimum_reject(format(
+      'select fieldrush_rating_private.normalize_season_zero_sr(%L::jsonb)',
+      pg_temp.minimum_input(6,4,10)||'{"players_per_side":5}'::jsonb),'saved team size');
+    for side_size in 5..11 loop
+      n:=side_size*2;
+      created:=public.admin_create_open_queue_game_with_minimum(admin_id,field,
+        date_trunc('minute',now())+make_interval(days=>side_size+9),0,'18+',60,1,5,1,2,side_size-3,n);
+      perform pg_temp.minimum_expect((select capacity=n and minimum_players=n and goalkeeper_capacity=2
+          and defender_capacity=4 and attacker_capacity=n-6 and midfielder_capacity=0
+          from public.open_queue_games where id=created),'one-off formation '||side_size);
+      if side_size=5 then
+        perform public.admin_update_open_queue_game_formation(admin_id,created,1,4,6,'Resize before opening registrations');
+        perform pg_temp.minimum_expect((select g.capacity=22 and t.policy_snapshot#>>'{solo,playersPerSide}'='11'
+          from public.open_queue_games g join public.match_reliability_terms t on t.open_queue_game_id=g.id
+          where g.id=created),'formation update also refreshes match terms');
+      end if;
+      if side_size=11 then
+        perform pg_temp.minimum_reject(format(
+          'select public.admin_update_open_queue_game_formation(%L,%L,1,2,2,''Attempt to shrink below minimum'')',
+          admin_id,created),'saved minimum');
+        response:=public.admin_save_game_schedule(admin_id,null,jsonb_build_object(
+          'name','Full pitch','field_id',field,'weekdays',jsonb_build_array(1,2,3,4,5,6,7),
+          'kickoff_time','09:00','starts_on',schedule_day,'ends_on',schedule_day,'minimum_players',22,
+          'defenders_per_side',4,'attackers_per_side',6));
+        perform pg_temp.minimum_expect(exists(select 1 from public.game_schedule_occurrences o
+          join public.open_queue_games g on g.id=o.game_id where o.schedule_id=(response->>'id')::uuid
+          and g.capacity=22 and g.minimum_players=22 and g.defender_capacity=8),'11v11 schedule');
+      end if;
+
+      kickoff:=date_trunc('minute',now())-interval '1 minute'*nextval('pg_temp.minimum_game_number');
+      insert into public.open_queue_games(status,venue,starts_at,ends_at,price_fils,minimum_players,
+        capacity,goalkeeper_capacity,defender_capacity,midfielder_capacity,attacker_capacity)
+        values('OPEN','Size verification',kickoff,kickoff+interval '1 hour',0,n,n,2,4,0,n-6) returning id into game;
+      for slot in 1..n loop
+        player:=pg_temp.minimum_player();
+        insert into public.open_queue_bookings(game_id,profile_id,role,status,amount_paid_fils,base_amount_fils,payment_method)
+          values(game,player,case when slot<=2 then 'GK' when slot<=6 then 'DEF' else 'ATT' end,'CONFIRMED',0,0,'FREE');
+        if slot=2 then
+          perform pg_temp.minimum_expect(public.open_queue_party_assignment_is_possible(game),'vacant slots '||side_size);
+        end if;
+      end loop;
+      select public.find_open_queue_white_assignment(game,false) into assigned;
+      perform pg_temp.minimum_expect(cardinality(assigned)=side_size,'complete assignment '||side_size);
+      perform public.admin_lock_open_queue_teams(admin_id,game);
+      perform pg_temp.minimum_expect((select count(*) filter(where team='WHITE')=side_size
+        and count(*) filter(where team='BLACK')=side_size from public.open_queue_bookings where game_id=game),
+        'locked sides '||side_size);
+      perform public.ensure_match_attendance_records('SOLO',game);
+      update public.match_attendance_records set checked_in_at=clock_timestamp(),check_in_timing='EARLY'
+        where open_queue_game_id=game;
+      -- Exchange a DEF for an ATT and both keepers at each playable size.
+      -- At 11v11 move all 22 at once, exercising the maximum request size.
+      select jsonb_object_agg(profile_id,jsonb_build_object(
+          'booking_id',id,'role',role,'team',team,'checked_in',true)),
+        jsonb_agg(jsonb_build_object('profile_id',profile_id,
+          'to_team',case team when 'WHITE' then 'BLACK' else 'WHITE' end,'consented',true))
+          filter(where side_size=11 or role='GK' or (slot_number=1 and
+            ((team='WHITE' and role='DEF') or (team='BLACK' and role='ATT'))))
+        into snapshot,events from (select *,row_number() over(partition by team,role order by id) slot_number
+          from public.open_queue_bookings where game_id=game and status='CONFIRMED') b;
+      response:=public.referee_swap_season_zero_match(admin_id,game,gen_random_uuid(),events,'Balance teams',snapshot);
+      perform pg_temp.minimum_expect(jsonb_array_length(response->'moves')=case when side_size=11 then 22 else 4 end
+        and (select bool_and(b.team=m->>'to_team' and b.role=snapshot->(b.profile_id::text)->>'role')
+          from jsonb_array_elements(events) m join public.open_queue_bookings b on b.profile_id=(m->>'profile_id')::uuid
+          where b.game_id=game),'batched swaps preserve every booked role '||side_size);
+      select jsonb_agg(profile_id) into participants from public.open_queue_bookings where game_id=game;
+      response:=public.referee_season_zero_action(admin_id,game,gen_random_uuid(),0,
+        jsonb_build_object('action','START','participant_ids',participants));
+      update public.open_queue_clock_states set accumulated_seconds=3600,started_at=clock_timestamp() where game_id=game;
+      response:=public.referee_finish_season_zero_match(admin_id,game,gen_random_uuid(),(response->>'revision')::integer);
+      perform pg_temp.minimum_expect(response->>'settlement_status'='RATED' and
+        (select count(*)=n from public.player_rating_events where source_id=game),'all appearances rated '||side_size);
+      select input_snapshot into snapshot from fieldrush_rating_private.season_zero_settlement_revisions
+        where game_id=game order by id desc limit 1;
+      perform pg_temp.minimum_expect(coalesce((snapshot->>'players_per_side')::integer,7)=side_size
+        and (side_size<>7 or not snapshot ? 'players_per_side'),'frozen replay format '||side_size);
+    end loop;
+  end;
   foreach n in array array[2,3,10,14] loop
     game:=pg_temp.minimum_game(n,n);
     perform pg_temp.minimum_expect((select minimum_players=n and participation_rules_version='s0-configurable-v1' from public.open_queue_games where id=game),'advertised minimum '||n);

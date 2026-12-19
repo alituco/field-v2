@@ -60,9 +60,9 @@ export function buildReliabilityPolicySummary(
         rules: [
           {
             title: "Match format",
-            explanation: `Solo matches are ${config.solo.playersPerSide}v${config.solo.playersPerSide}. Clan matches are ${config.clan.playersPerSide}v${config.clan.playersPerSide}. Existing games keep their original format.`,
+            explanation: `Solo matches range from 5v5 to 11v11. Clan matches are ${config.clan.playersPerSide}v${config.clan.playersPerSide}. Existing games keep their original format.`,
             facts: [
-              `Solo: ${config.solo.playersPerSide} players per side`,
+              "Solo games reserve one goalkeeper per side",
               `Clan: ${config.clan.playersPerSide} players per side`,
             ],
           },
@@ -79,7 +79,7 @@ export function buildReliabilityPolicySummary(
       {
         id: "solo-cancellations",
         title: "Solo match cancellations",
-        introduction: "The cancellation time determines the booking refund and reliability strikes.",
+        introduction: "These are the standard cancellation rules. Check the saved game terms for city or game overrides.",
         rules: [
           consequenceRule(
             `Cancel at least ${soloEarlyHours} hours before kickoff`,

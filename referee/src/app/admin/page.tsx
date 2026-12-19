@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { adminGameStartTimestamp } from "@/lib/admin-game-time";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 
+import { StaffAssignment } from "@/components/staff-assignment";
 import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { isStaffBrowserSession, STAFF_SIGN_IN_REQUIRED } from "@/lib/staff-browser-session";
 import type {
@@ -35,12 +36,15 @@ import { GamePaymentSettingsPanel } from "./game-payment-settings";
 import { refundRetryNotice } from "@/lib/payment-refunds";
 import { FieldsPanel } from "./fields-panel";
 import { SchedulesPanel } from "./schedules-panel";
+import { AppUpdatesPanel } from "./app-updates-panel";
 import { CitiesPanel } from "./cities-panel";
 import { SeasonsPanel } from "./seasons-panel";
 import { ReferralsPanel } from "./referrals-panel";
 import type { AdminField } from "@/lib/admin-fields";
-import { DEFAULT_SOLO_FORMATION, parseSoloFormation, type SoloFormation } from "@/lib/admin-solo-games";
+import { DEFAULT_SOLO_FORMATION, parseSoloFormation, soloTeamSize, type SoloFormation } from "@/lib/admin-solo-games";
 import { SoloFormationFields } from "./solo-formation-fields";
+import { cancellationError, readCancellationDraft, SoloCancellationFields, type CancellationDraft } from "./solo-cancellation-fields";
+import type { SoloCancellation } from "@/lib/solo-cancellation";
 
 type AdminSection =
   | "overview"
@@ -56,6 +60,7 @@ type AdminSection =
   | "waitlist"
   | "people"
   | "staff"
+  | "app-updates"
   | "audit";
 type AdminGamesView = "SCHEDULED" | "FINAL";
 type AdminGamesDisplay = "LIST" | "CALENDAR";
@@ -230,7 +235,9 @@ type SoloGameDialog =
   | { kind: "remove"; fixture: RefereeFixture }
   | null;
 
-type SoloGameDraft = SoloFormation & {
+type SoloGameInput = SoloFormation & {
+  fieldId: string;
+  cancellationOverride?: SoloCancellation;
   minimumPlayers: number;
   matchDate: string;
   kickoffTime: string;
@@ -240,6 +247,8 @@ type SoloGameDraft = SoloFormation & {
   highestDivision: number;
   lowestDivision: number;
 };
+
+type SoloGameDraft = Omit<SoloGameInput, "fieldId" | "cancellationOverride"> & { refunds: CancellationDraft };
 
 type ReportDialog =
   | { report: AdminReport; action: "RESOLVE" | "DISMISS" }
@@ -305,6 +314,7 @@ export default function AdminPage() {
   const [schedulesRefreshKey, setSchedulesRefreshKey] = useState(0);
   const [scheduleAddedFieldId, setScheduleAddedFieldId] = useState<string | null>(null);
   const [fieldsRefreshKey, setFieldsRefreshKey] = useState(0);
+  const [updatesRefreshKey, setUpdatesRefreshKey] = useState(0);
   const [citiesRefreshKey, setCitiesRefreshKey] = useState(0);
   const [seasonsRefreshKey, setSeasonsRefreshKey] = useState(0);
   const [referralsRefreshKey, setReferralsRefreshKey] = useState(0);
@@ -508,6 +518,10 @@ export default function AdminPage() {
       setSection("schedules");
       return;
     }
+    if (window.location.pathname.startsWith("/admin/app-updates")) {
+      setSection("app-updates");
+      return;
+    }
     if (window.location.pathname.startsWith("/admin/cities")) {
       setSection("cities");
       return;
@@ -596,20 +610,7 @@ export default function AdminPage() {
     }
   }
 
-  async function createSoloGame(input: {
-    minimumPlayers: number;
-    fieldId: string;
-    matchDate: string;
-    kickoffTime: string;
-    durationMinutes: number;
-    priceUsd: string;
-    ageLabel: string;
-    highestDivision: number;
-    lowestDivision: number;
-    goalkeepersPerSide: number;
-    defendersPerSide: number;
-    attackersPerSide: number;
-  }) {
+  async function createSoloGame(input: SoloGameInput) {
     setSubmitting("create-solo-game");
     setError(null);
     try {
@@ -633,7 +634,7 @@ export default function AdminPage() {
     setAddingField(false);
     setReturnToSolo(false);
     setReturnToSchedules(false);
-    window.history.replaceState(null, "", ["fields", "schedules", "cities", "seasons"].includes(next) ? `/admin/${next}` : `/admin?section=${next}`);
+    window.history.replaceState(null, "", ["fields", "schedules", "cities", "seasons", "app-updates"].includes(next) ? `/admin/${next}` : `/admin?section=${next}`);
   }
 
   function addFieldForGame(draft?: SoloGameDraft) {
@@ -679,33 +680,6 @@ export default function AdminPage() {
       await Promise.all([loadGames(), loadOverview()]);
     } catch (actionError) {
       setError(errorMessage(actionError, "Could not remove the solo game."));
-    } finally {
-      setSubmitting(null);
-    }
-  }
-
-  async function assignReferee(
-    fixture: RefereeFixture,
-    refereeId: string,
-  ) {
-    setSubmitting(`assign-${fixture.matchKind}-${fixture.id}`);
-    setError(null);
-    try {
-      await fetchJson("/api/referee/assignments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({
-          fixtureId: fixture.id,
-          matchKind: fixture.matchKind,
-          refereeId: refereeId || null,
-        }),
-      });
-      setNotice(refereeId ? "Referee assigned." : "Game is now unassigned.");
-      await loadGames();
-      return true;
-    } catch (assignError) {
-      setError(errorMessage(assignError, "Could not update the referee assignment."));
-      return false;
     } finally {
       setSubmitting(null);
     }
@@ -995,6 +969,8 @@ export default function AdminPage() {
                   setFieldsRefreshKey((value) => value + 1);
                 } else if (section === "schedules") {
                   setSchedulesRefreshKey((value) => value + 1);
+                } else if (section === "app-updates") {
+                  setUpdatesRefreshKey((value) => value + 1);
                 } else if (section === "cities") {
                   setCitiesRefreshKey((value) => value + 1);
                 } else if (section === "seasons") {
@@ -1018,6 +994,8 @@ export default function AdminPage() {
         </header>
 
         <div className="admin-mobile-nav" role="navigation">
+          <button type="button" onClick={() => window.location.assign("/admin/monitor")}><AdminIcon name="live" /><span>Live monitor</span></button>
+          <button type="button" onClick={() => window.location.assign("/admin/recordings")}><AdminIcon name="replay" /><span>Recordings</span></button>
           {adminNavItems.map((item) => (
             <button
               className={section === item.id ? "active" : ""}
@@ -1068,7 +1046,7 @@ export default function AdminPage() {
               assignments={assignments}
               games={games}
               submitting={submitting}
-              onAssignReferee={assignReferee}
+              onAssignmentSaved={async (notice) => { setNotice(notice); await loadGames(); }}
               onCancel={(fixture) => setGameDialog({ kind: "cancel", fixture })}
               onCreateSoloGame={() => void startSoloGame()}
               onCreateReferee={createReferee}
@@ -1077,8 +1055,11 @@ export default function AdminPage() {
                 setSoloGameDialog({ kind: "remove", fixture })
               }
             />
+          ) : section === "app-updates" ? (
+            me?.role === "admin" ? <AppUpdatesPanel key={`${me.profileId}-${updatesRefreshKey}`} accessToken={accessToken} />
+              : <p role="alert">An active admin account is required to manage app updates.</p>
           ) : section === "cities" ? (
-            <CitiesPanel accessToken={accessToken} refreshKey={citiesRefreshKey} />
+            <CitiesPanel key={me?.profileId} adminId={me?.role === "admin" ? me.profileId : null} accessToken={accessToken} refreshKey={citiesRefreshKey} />
           ) : section === "seasons" ? (
             <SeasonsPanel accessToken={accessToken} refreshKey={seasonsRefreshKey} />
           ) : section === "referrals" ? (
@@ -1302,6 +1283,7 @@ const adminNavItems: Array<{
   { id: "waitlist", label: "Interest", shortLabel: "Interest", icon: "waitlist" },
   { id: "people", label: "Players & clans", shortLabel: "People", icon: "people" },
   { id: "staff", label: "Admins & referees", shortLabel: "Staff", icon: "referee" },
+  { id: "app-updates", label: "App updates", shortLabel: "Updates", icon: "phone" },
   { id: "audit", label: "Audit log", shortLabel: "Audit", icon: "audit" },
 ];
 
@@ -1329,6 +1311,8 @@ function AdminSidebar({
       </a>
       <div className="admin-sidebar-label">Workspace</div>
       <nav className="admin-sidebar-nav">
+        <button type="button" onClick={() => window.location.assign("/admin/monitor")}><AdminIcon name="live" /><span>Live monitor</span></button>
+        <button type="button" onClick={() => window.location.assign("/admin/recordings")}><AdminIcon name="replay" /><span>Recordings</span></button>
         {adminNavItems.map((item) => {
           const badge = item.id === "reports"
             ? counts.reports
@@ -1871,7 +1855,7 @@ function GamesSection({
   assignments,
   games,
   submitting,
-  onAssignReferee,
+  onAssignmentSaved,
   onCancel,
   onCreateSoloGame,
   onCreateReferee,
@@ -1882,7 +1866,7 @@ function GamesSection({
   assignments: RefereeAssignmentsResponse;
   games: RefereeFixture[];
   submitting: string | null;
-  onAssignReferee: (fixture: RefereeFixture, refereeId: string) => Promise<boolean>;
+  onAssignmentSaved: (notice: string) => Promise<void>;
   onCancel: (fixture: RefereeFixture) => void;
   onCreateSoloGame: () => void;
   onCreateReferee: (input: { displayName: string; email: string }) => Promise<boolean>;
@@ -2237,24 +2221,10 @@ function GamesSection({
               <div className="admin-detail-section-title">
                 <div><AdminIcon name="referee" /><span>Referee assignment</span></div>
               </div>
-              <label>
-                <span>Assigned official</span>
-                <select
-                  disabled={submitting !== null || active.status === "LIVE"}
-                  onChange={(event) => void onAssignReferee(active, event.target.value)}
-                  value={assignedRefereeId(assignments, active)}
-                >
-                  <option value="">Unassigned</option>
-                  {assignments.referees.map((referee) => (
-                    <option key={referee.profileId} value={referee.profileId}>
-                      {referee.displayName} · {referee.email ?? "Staff email setup required"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {active.status === "LIVE" ? (
-                <p className="admin-detail-hint">Live assignments are locked to avoid an accidental handoff.</p>
-              ) : null}
+              {assignments.fixtures.filter(game => game.matchKind === active.matchKind && game.id === active.id).map(game =>
+                <StaffAssignment key={game.id + ":" + game.revision} game={game} accessToken={accessToken}
+                  referees={assignments.referees} onSaved={onAssignmentSaved} />
+              )}
               <details className="admin-add-referee">
                 <summary>+ Add referee access</summary>
                 <form onSubmit={submitNewReferee}>
@@ -3591,20 +3561,7 @@ function SoloGameManagementDialog({
   onAddField: (draft: SoloGameDraft) => void;
   submitting: boolean;
   onClose: () => void;
-  onCreate: (input: {
-    minimumPlayers: number;
-    fieldId: string;
-    matchDate: string;
-    kickoffTime: string;
-    durationMinutes: number;
-    priceUsd: string;
-    ageLabel: string;
-    highestDivision: number;
-    lowestDivision: number;
-    goalkeepersPerSide: number;
-    defendersPerSide: number;
-    attackersPerSide: number;
-  }) => void;
+  onCreate: (input: SoloGameInput) => void;
   onRemove: (fixture: RefereeFixture, reason: string) => void;
 }) {
   const [fieldId, setFieldId] = useState(dialog.kind === "create" ? dialog.fieldId ?? "" : "");
@@ -3613,6 +3570,7 @@ function SoloGameManagementDialog({
   const [kickoffTime, setKickoffTime] = useState(draft?.kickoffTime ?? "20:30");
   const [durationMinutes, setDurationMinutes] = useState(draft?.durationMinutes ?? 60);
   const [minimumPlayers, setMinimumPlayers] = useState(draft?.minimumPlayers ?? 10);
+  const [refunds, setRefunds] = useState<CancellationDraft>(draft?.refunds ?? null);
   const [priceUsd, setPriceUsd] = useState(draft?.priceUsd ?? "13.00");
   const [ageLabel, setAgeLabel] = useState(draft?.ageLabel ?? "18+");
   const [highestDivision, setHighestDivision] = useState(draft?.highestDivision ?? 1);
@@ -3620,6 +3578,7 @@ function SoloGameManagementDialog({
   const [formation, setFormation] = useState<SoloFormation>(draft ? {
     goalkeepersPerSide: draft.goalkeepersPerSide, defendersPerSide: draft.defendersPerSide, attackersPerSide: draft.attackersPerSide,
   } : DEFAULT_SOLO_FORMATION);
+  const capacity = 2 * soloTeamSize(formation);
   let validFormation = false;
   try { parseSoloFormation(formation); validFormation = true; } catch { /* Form remains unsaveable until valid. */ }
   const [reason, setReason] = useState("");
@@ -3638,7 +3597,7 @@ function SoloGameManagementDialog({
     Number.isInteger(highestDivision) && highestDivision >= 1 && highestDivision <= 5 &&
     Number.isInteger(lowestDivision) && lowestDivision >= 1 && lowestDivision <= 5 &&
     highestDivision <= lowestDivision && validFormation &&
-    Number.isInteger(minimumPlayers) && minimumPlayers >= 2 && minimumPlayers <= 14;
+    Number.isInteger(minimumPlayers) && minimumPlayers >= 2 && minimumPlayers <= capacity && !cancellationError(refunds);
   const removeReady =
     reason.trim().length >= 8 &&
     confirmation.trim().toUpperCase() === "REMOVE";
@@ -3659,7 +3618,7 @@ function SoloGameManagementDialog({
             The game opens for player bookings as soon as it is created.
           </p>
           <div className="admin-modal-warning">
-            Up to 7-a-side · Any day · The saved field determines the city and local time. Games at the same pitch cannot overlap. Prices are in USD.
+            5v5 to 11v11 · Any day · The saved field determines the city and local time. Games at the same pitch cannot overlap. Prices are in USD.
           </div>
           <label className="admin-modal-field">
             <span>Field / pitch <span aria-hidden="true">*</span></span>
@@ -3671,7 +3630,7 @@ function SoloGameManagementDialog({
             </select>
             <small>{selectedField ? `${selectedField.address}, ${selectedField.city}, ${selectedField.state}` : "Players will see this field’s address and map pin in the app."}</small>
           </label>
-          <button className="admin-secondary-button" type="button" disabled={submitting} onClick={() => onAddField({ matchDate, kickoffTime, durationMinutes, minimumPlayers, priceUsd, ageLabel, highestDivision, lowestDivision, ...formation })}>+ Add a new field</button>
+          <button className="admin-secondary-button" type="button" disabled={submitting} onClick={() => onAddField({ matchDate, kickoffTime, durationMinutes, minimumPlayers, refunds, priceUsd, ageLabel, highestDivision, lowestDivision, ...formation })}>+ Add a new field</button>
           <div className="admin-solo-game-fields">
             <label className="admin-modal-field">
               <span>Match date</span>
@@ -3735,12 +3694,17 @@ function SoloGameManagementDialog({
               value={ageLabel}
             />
           </label>
-          <SoloFormationFields value={formation} onChange={setFormation} disabled={submitting} />
+          <SoloFormationFields value={formation} disabled={submitting} onChange={next => {
+            setFormation(next);
+            setMinimumPlayers(current => Math.min(current, 2 * soloTeamSize(next)));
+          }} />
           <label className="admin-modal-field">
             <span>Minimum players (both teams)</span>
-            <input required type="number" min={2} max={14} step={1} value={minimumPlayers || ""} onChange={(event) => setMinimumPlayers(Number(event.target.value))} />
-            <small>2–14 players total. 2 allows 1v1; odd counts allow uneven teams. Booking capacity stays 14. At kickoff and during play, at least this many actual players and one on each team are required.</small>
+            <input required type="number" min={2} max={capacity} step={1} value={minimumPlayers || ""} onChange={(event) => setMinimumPlayers(Number(event.target.value))} />
+            <small>Choose 2–{capacity} players total. 2 allows 1v1. Play requires the selected minimum and at least one player on each team.</small>
           </label>
+          <SoloCancellationFields scope="game" value={refunds} onChange={setRefunds}
+            cityPolicy={selectedField?.marketCancellationPolicy} disabled={submitting} />
           <p className="admin-detail-hint">Formation can be changed from the game overview until its first booking or payment attempt.</p>
         </>
       ) : (
@@ -3794,6 +3758,7 @@ function SoloGameManagementDialog({
                 kickoffTime,
                 durationMinutes,
                 minimumPlayers,
+                cancellationOverride: readCancellationDraft(refunds) ?? undefined,
                 priceUsd: priceUsd.trim(),
                 ageLabel: ageLabel.trim(),
                 highestDivision,
@@ -4510,10 +4475,11 @@ type AdminIconName =
   | "overview" | "games" | "policy" | "support" | "reports" | "waitlist" | "people" | "audit" | "referee"
   | "logout" | "refresh" | "alert" | "check" | "arrow" | "search"
   | "replay" | "external" | "edit" | "cancel" | "lock" | "dismiss"
-  | "close" | "live" | "shield" | "location";
+  | "close" | "live" | "shield" | "location" | "phone";
 
 function AdminIcon({ name }: { name: AdminIconName }) {
   const paths: Record<AdminIconName, React.ReactNode> = {
+    phone: <><rect x="5" y="2" width="14" height="20" rx="3" /><path d="M12 15V7m-3 3 3-3 3 3M11 18h2" /></>,
     location: <><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" /></>,
     overview: <><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z" /></>,
     games: <><path d="M5 5h14v14H5z" /><path d="M8 3v4M16 3v4M5 10h14" /></>,
@@ -4821,6 +4787,7 @@ function sectionTitle(section: AdminSection) {
     waitlist: "Interest",
     people: "Players & clans",
     staff: "Admins & referees",
+    "app-updates": "App updates",
     audit: "Audit log",
   }[section];
 }
@@ -4840,6 +4807,7 @@ function sectionSubtitle(section: AdminSection) {
     waitlist: "Review launch update signups and player applications in one place.",
     people: "Understand patterns before taking proportionate action.",
     staff: "Set up dedicated staff email accounts and control who can operate Field.",
+    "app-updates": "Choose when to prompt players to update Fieldrush on iOS and Android.",
     audit: "A permanent trail of sensitive admin decisions.",
   }[section];
 }

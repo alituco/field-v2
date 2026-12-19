@@ -1,0 +1,31 @@
+.shell { max-width: 840px; padding: clamp(18px, 4vw, 40px) 18px 90px; margin: auto; color: var(--ink); overflow-wrap: anywhere; }
+.shell header, .actions, .goal { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.shell header { margin: 24px 0 16px; justify-content: space-between; }
+.shell :is(h1,h2,h3) { margin: 5px 0; letter-spacing: -0.035em; }
+.shell h1 { font-size: clamp(30px, 5vw, 40px); }
+.shell h2 { font-size: 22px; }
+.shell a { font-size: 14px; font-weight: 750; color: var(--green-strong); text-decoration: underline; text-underline-offset: 3px; }
+.shell p { font-size: 14px; line-height: 1.55; color: var(--muted); margin: 8px 0 12px; }
+.shell button, .shell input, .shell textarea { min-height: 44px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 13px; }
+.shell button { color: var(--ink); font-size: 14px; font-weight: 750; cursor: pointer; }
+.shell button:hover:not(:disabled) { border-color: var(--green); }
+.shell button:disabled { cursor: default; opacity: 0.5; }
+.shell button[aria-pressed=true], .shell .primary { color: white; background: var(--green-strong); border-color: var(--green-strong); }
+.shell .warning, .shell .reject { color: var(--fieldrush-danger); }
+.shell .warning { background: #fff3f0; border-radius: 12px; padding: 12px; }
+.shell [role=status] { padding: 14px; background: var(--fieldrush-green-soft); border-radius: 12px; color: var(--green-strong); }
+.card, .empty { margin: 18px 0; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); padding: clamp(16px, 4vw, 24px); }
+.empty { padding: 54px 16px; text-align: center; color: var(--muted); }
+.review { margin-top: 16px; }
+.video { border: none; display: block; width: 100%; aspect-ratio: 16/9; background: #161c14; border-radius: 12px; }
+.metadata { display: grid; grid-template-columns: minmax(90px, 22%) 1fr; margin: 18px 0; gap: 12px; font-size: 14px; }
+.metadata dt { font-weight: 700; }
+.metadata dd { margin: 0; min-width: 0; }
+.metadata code { font-size: 12px; }
+.periods { font-size: 14px; margin: 14px 0; }
+.periods summary { font-weight: 700; cursor: pointer; }
+.corrections { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.corrections label { font-size: 14px; font-weight: 700; }
+.corrections textarea { width: 100%; display: block; margin: 8px 0 12px; font-weight: 450; }
+.goal { justify-content: space-between; margin-bottom: 10px; }
+.goal input { width: 150px; }

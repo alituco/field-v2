@@ -55,6 +55,44 @@ executes the referee/admin workflow, verifies Postgres afterward, and cleans
 mutable test state. It is guarded for the exact Field Staging project and must
 not be pointed at production.
 
+## Player app updates
+
+Open **Admin → App updates** (`/admin/app-updates`) to set the iOS and Android
+policies independently. Both default to **Normal**. **Recommended** lets players
+postpone the update. **Mandatory** requires them to update before continuing.
+These controls apply only to builds with the update check, starting in 1.0.5.
+They cannot change the behavior of an installed 1.0.4 client.
+
+Set a three-part version such as `1.0.6`. Optionally enter the platform's
+build number to include earlier builds of that same version. Before making
+an update mandatory, verify that every affected player can obtain it in
+their region and confirm the exact target. Store links are built into the
+app. To stop prompting, choose **Normal** and save for the affected platform.
+If someone changed a policy during editing, reload it before trying again.
+
+## Swapping players before a Solo match
+
+Open the assigned game and choose **Swap players** before kickoff. Tap one
+outfielder on each team to swap them. Defenders and attackers can trade teams
+while keeping their booked positions. Goalkeepers can trade with each other.
+Selecting one member of an accepted party selects the whole group. Select
+enough players on the other side to exchange the groups.
+
+The team counts show check-ins against confirmed bookings. Average SR and
+the gap use checked-in players only. A player who hasn't arrived still holds
+a spot. For example, with five of seven present on White and seven of seven
+on Black, swap a missing White outfielder with a present Black outfielder to
+make six present on each side. If a side has an actual vacancy, a direct
+move is available when the final teams fit the game.
+
+Review the changes and confirm consent for each checked-in player changing
+teams. Choose a reason and add an optional note. **Save team changes** records
+the final changes together and queues team notices for players who move.
+If a roster change invalidated the previous assignment, saving publishes
+teams to everyone again.
+If a booking, team or check-in changed in the meantime, refresh the roster
+and review it again. Refreshing discards the old draft.
+
 ## Ending and reopening a Solo match
 
 Apply `20261023000100_referee_finish_and_reopen.sql` before deploying the updated
@@ -181,3 +219,47 @@ not grant launch-update consent. Saving these signups does not send emails.
 - Record goals with scorer and optional assist.
 - Record blue cards. Active cards count down from 2 minutes and alert when the player can return.
 - Finish match. The server computes score from recorded goals and applies SR through Supabase.
+
+## Staff shifts, alerts and SMS
+
+Apply the December 17 broadcast, review and staff operations migrations in order.
+In **Admin → Games**, choose a staff member with a verified staff email, enter the
+physical camera label and save. The game appears immediately. Reassignment
+invalidates pending pairing codes. To transfer an existing laptop, confirm the
+pitch and enter a reason. Separate upload grants retain the initial owner.
+The referee opens **Inbox → My shifts → At venue** to check in.
+
+**Admin → Live monitor** shows the next 24 hours, active games, recent finishes,
+video incidents, contact readiness, delivery failures and staff changes.
+The database scans every 15 seconds. A game without a stream can start normally.
+For an active attempt, a report older than 15 seconds becomes unknown. After
+60 seconds of silence or sustained loss of output, a notification goes to the
+assigned official and administrators. Acknowledging prevents the single
+five-minute escalation. The incident closes once telemetry recovers.
+An offline recording suppresses connectivity warnings. The monitor only knows
+what has reached the server. A disconnected laptop cannot report new faults.
+
+**SMS is off by default**. Inbox delivery works independently. To enable SMS
+after sender and recipient approval, use dedicated Twilio Verify and Messaging
+Services and the server-only settings in `.env.example`. Configure the Messaging
+Service for inbound STOP and HELP handling and test sender support in both
+countries. The staging host must be `https://ops-staging.field.bh` with an
+explicit comma-separated list of consenting +1 and +973 test numbers.
+Production accepts `https://ops.field.bh` or `https://field-ops-production.vercel.app`.
+Set `STAFF_SMS_ENABLED=true` only in the intended environment. Give each
+environment its own random bearer secret of 32–256 characters.
+
+In that environment's Supabase Vault, set `fieldrush_ops_dispatch_url` to the
+exact host followed by `/api/referee/ops/dispatch` and
+`fieldrush_ops_dispatch_secret` to the same value as `STAFF_OPS_CRON_SECRET`.
+Never store these secrets in the repo. The scheduled database job calls this
+protected endpoint once a minute when work exists. The worker checks the
+recipient, staff identity, assignment and consent again. It polls accepted
+messages by provider SID. Explicit rate limits retry with backoff. Unknown
+submissions are flagged for review because the provider might have accepted
+them. Check **Staff contacts and text delivery** before contacting anyone again.
+
+Staff opt in under **Inbox → Text alerts** by verifying a separate contact number.
+Admins can switch off on-duty texts independently. No phone is imported from a
+player profile. To stop all outgoing texts, set `STAFF_SMS_ENABLED=false` and
+remove the Vault dispatch URL. Inbox history and assignment records stay intact.

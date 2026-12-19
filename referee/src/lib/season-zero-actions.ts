@@ -1,3 +1,4 @@
+import { MAX_SOLO_PLAYERS } from "./admin-solo-games.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const SEASON_ZERO_POLICY = "field-sr-season0-v2";
@@ -77,10 +78,12 @@ export async function runSeasonZeroAction(db: SupabaseClient, actorId: string, g
   }
   if (body.action === "rebalance") {
     const moves = parseSeasonZeroRebalance(body);
-    const { data, error } = await db.rpc("referee_rebalance_season_zero_match", {
+    const guarded = body.expectedRoster !== undefined;
+    const { data, error } = await db.rpc(guarded ? "referee_swap_season_zero_match" : "referee_rebalance_season_zero_match", {
       actor_referee_id: actorId, game_id_to_use: gameId,
       request_id_to_use: typeof body.requestId === "string" ? body.requestId : crypto.randomUUID(),
       moves_input: moves, reason_to_use: String(body.reason).trim(),
+      ...(guarded ? { expected_roster: parseExpectedRoster(body.expectedRoster) } : {}),
     });
     if (error) throw new Error(`Could not rebalance teams: ${error.message}`);
     if (!data || data.game_id !== gameId || data.action !== "REBALANCE") {
@@ -120,9 +123,25 @@ export function assertSeasonZeroAcknowledgement(data: unknown, gameId: string, f
   }
 }
 
+// A cached Field Ops client may still use the original, formation-preserving
+// operation. Flexible swaps require a complete snapshot checked under DB lock.
+function parseExpectedRoster(input: unknown) {
+  const invalid = new Error("Refresh the roster before swapping players.");
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw invalid;
+  const entries = Object.entries(input);
+  if (!entries.length || entries.length > MAX_SOLO_PLAYERS) throw invalid;
+  return Object.fromEntries(entries.map(([id, slot]) => {
+    if (!slot || typeof slot !== "object" || typeof slot.booking_id !== "string" ||
+        ![null, "WHITE", "BLACK"].includes(slot.team) || !["GK", "DEF", "MID", "ATT"].includes(slot.role) ||
+        typeof slot.checked_in !== "boolean") throw invalid;
+    const { booking_id, team, role, checked_in } = slot;
+    return [id, { booking_id, team, role, checked_in }];
+  }));
+}
+
 export function parseSeasonZeroRebalance(body: Record<string, unknown>) {
   if (typeof body.reason !== "string" || body.reason.trim().length < 10 || body.reason.length > 2000 ||
-      !Array.isArray(body.moves) || body.moves.length < 1 || body.moves.length > 14) {
+      !Array.isArray(body.moves) || body.moves.length < 1 || body.moves.length > MAX_SOLO_PLAYERS) {
     throw new Error("Choose the booked players to move and explain why in at least ten characters.");
   }
   const moves = body.moves.map(value => {

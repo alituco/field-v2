@@ -15,7 +15,7 @@ type RouteContext = {
   params: Promise<{ fixtureId: string }>;
 };
 
-type BroadcastAction = {
+type BroadcastAction = { deviceKey?: string; attemptId?: string;
   action: "prepare" | "start" | "stop";
 };
 
@@ -85,6 +85,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         refereeContext.db,
         fixtureId,
         refereeContext.referee.profileId,
+        body.deviceKey ?? device.deviceKey,
       );
     } else if (body.action === "stop") {
       const device = await getBroadcastDevice(refereeContext.db, "CLAN", fixtureId);
@@ -98,6 +99,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         refereeContext.db,
         fixtureId,
         refereeContext.referee.profileId,
+        0, body.attemptId,
       );
     } else {
       return NextResponse.json({ error: "Unknown stream action." }, { status: 400 });

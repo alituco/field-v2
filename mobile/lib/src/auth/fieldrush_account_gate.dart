@@ -8,12 +8,14 @@ import '../home/home_screen.dart';
 import '../moderation/account_restriction_screen.dart';
 import '../moderation/moderation.dart';
 import '../moderation/moderation_repository.dart';
+import '../notifications/fieldrush_push.dart';
 import '../support/support_repository.dart';
 import '../ui/field_loading.dart';
 import 'auth_repository.dart';
 import 'fieldrush_account.dart';
 import 'fieldrush_auth_screen.dart';
 import 'fieldrush_auth_theme.dart';
+import 'fieldrush_signup_steps.dart';
 import 'player_identity.dart';
 import 'staff_identity_screen.dart';
 
@@ -25,6 +27,7 @@ class FieldrushAccountGate extends StatefulWidget {
     required this.accountRepository,
     this.moderationRepository,
     this.supportRepository,
+    this.push,
     this.authenticatedAppBuilder,
     this.isDev = false,
     this.profileSwitcherEnabled = false,
@@ -34,6 +37,7 @@ class FieldrushAccountGate extends StatefulWidget {
   final FieldrushAccountRepository accountRepository;
   final ModerationRepository? moderationRepository;
   final SupportRepository? supportRepository;
+  final FieldrushPush? push;
   final Widget Function(BuildContext, ModerationStatus)?
   authenticatedAppBuilder;
   final bool isDev;
@@ -49,6 +53,8 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
   late final ModerationRepository _moderation;
   late final SupportRepository _support;
   String? _userId;
+  String? _freshSignup;
+  FieldrushPush get _push => widget.push ?? FieldrushPush.instance;
   FieldrushAccount? _account;
   ModerationStatus? _status;
   String? _error;
@@ -86,6 +92,7 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
           setState(() {
             _staffIdentityRejected = true;
             _userId = null;
+            _freshSignup = null;
             _account = null;
             _status = null;
             _error = null;
@@ -103,6 +110,7 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
           _request++;
           setState(() {
             _userId = null;
+            _freshSignup = null;
             _account = null;
             _status = null;
             _error = null;
@@ -125,6 +133,7 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
             // that flow: discard the previous user's still-mounted draft.
             if (_userId != null || _switchingPhoneAccount) _screenGeneration++;
             _userId = id;
+            _freshSignup = null;
             _account = null;
             _status = null;
           });
@@ -394,6 +403,20 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
         account.completed &&
         account.phoneVerified &&
         _status != null) {
+      final owner = _userId!;
+      if (_freshSignup == owner) {
+        return FieldrushSignupNotifications(
+          key: ValueKey('push-offer-$owner'),
+          cityId: account.preferredCityId ?? 'phoenix',
+          answer: (allow, extras) =>
+              _push.answerSignupOffer(owner, allow: allow, extras: extras),
+          onDone: () {
+            if (mounted && _freshSignup == owner) {
+              setState(() => _freshSignup = null);
+            }
+          },
+        );
+      }
       // Keep the authenticated subtree tied to a non-null user identity. A
       // nullable ValueKey<String?> does not equal ValueKey<String>, and custom
       // app builders must also be remounted when the active account changes.
@@ -418,6 +441,13 @@ class _FieldrushAccountGateState extends State<FieldrushAccountGate>
       account: account,
       onPhoneAccountSwitching: (switching) {
         if (mounted) setState(() => _switchingPhoneAccount = switching);
+      },
+      onSignupCreated: () {
+        final owner = _userId;
+        if (owner != null && _push.canOfferSignup(owner)) {
+          _freshSignup = owner;
+        }
+        unawaited(_refresh());
       },
       onOnboardingCompleted: () => unawaited(_refresh()),
     );

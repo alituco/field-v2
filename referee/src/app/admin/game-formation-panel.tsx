@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AdminGameFormation } from "@/lib/admin-game-formation";
-import type { SoloFormation } from "@/lib/admin-solo-games";
+import { soloTeamSize, type SoloFormation } from "@/lib/admin-solo-games";
 import { SoloFormationFields } from "./solo-formation-fields";
 import styles from "./game-formation-panel.module.css";
 
@@ -45,11 +45,11 @@ export function GameFormationPanel({ formation, accessToken, gameId, onSaved }: 
 
   return (
     <section className={styles.panel} aria-labelledby="game-formation-title">
-      <header><div><span>SEVEN-A-SIDE</span><h2 id="game-formation-title">Team formation</h2></div>{formation.canEdit && !editing ? <button ref={trigger} className={styles.primary} type="button" onClick={() => { setDraft(formation); setReason(""); setError(null); setEditing(true); }}>Edit formation</button> : null}</header>
+      <header><div><span>{soloTeamSize(formation)}v{soloTeamSize(formation)}</span><h2 id="game-formation-title">Team formation</h2></div>{formation.canEdit && !editing ? <button ref={trigger} className={styles.primary} type="button" onClick={() => { setDraft(formation); setReason(""); setError(null); setEditing(true); }}>Edit formation</button> : null}</header>
       <p className={styles.summary}>{formation.goalkeepersPerSide} keeper · {formation.defendersPerSide} defenders · {formation.attackersPerSide} attackers <small>per team</small></p>
       {!formation.canEdit ? <p className={styles.hint}>{formation.lockedReason}</p> : <p className={styles.hint}>Available positions, parties and team assignment use this formation. It locks after the first booking or payment attempt.</p>}
       {editing ? <form ref={form} onSubmit={(event) => void save(event)} aria-label="Edit game formation">
-        <SoloFormationFields value={draft} onChange={setDraft} disabled={saving || !formation.canEdit} />
+        <SoloFormationFields value={draft} minimumPlayers={formation.minimumPlayers} lockSize={!formation.canResize} onChange={setDraft} disabled={saving || !formation.canEdit} />
         <label className={styles.reason}><span>Reason for the formation change</span><textarea required minLength={8} maxLength={1000} value={reason} disabled={saving} onChange={(event) => setReason(event.target.value)} placeholder="For example, more attacking places for this game." /><small>At least 8 characters. Saved in the game’s admin history.</small></label>
         {error ? <p role="alert" className={styles.error}>{error}</p> : null}
         <footer><button className={styles.secondary} type="button" disabled={saving} onClick={close}>Cancel</button><button className={styles.primary} type="submit" disabled={saving || unchanged || !formation.canEdit || reason.trim().length < 8}>{saving ? "Saving…" : "Save formation"}</button></footer>

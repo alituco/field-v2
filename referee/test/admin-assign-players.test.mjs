@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
+import * as solo from "../src/lib/admin-solo-games.ts";
 
 const id = "10000000-0000-4000-8000-000000000001";
 const player = "20000000-0000-4000-8000-000000000001";
@@ -13,6 +14,7 @@ function route({ role = "admin", error = null, data } = {}) {
   const calls = [];
   const modules = {
     "next/server": { NextResponse: { json: (body, init = {}) => ({ body, status: init.status ?? 200, headers: init.headers }) } },
+    "@/lib/admin-solo-games": solo,
     "@/lib/referee-session": {
       requireReferee: async () => role ? { referee: { role, profileId: id }, db: { rpc: async (...args) => {
         calls.push(args);
@@ -79,4 +81,15 @@ test("an incomplete or mismatched assignment acknowledgement is rejected", async
     assert.equal(result.status, 502);
     assert.equal(result.body.ok, undefined);
   }
+});
+
+test("an 11v11 assignment fits a single request and a 23rd player is rejected", async () => {
+  const assignments = Array.from({ length: 23 }, (_, index) => ({
+    profileId: `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    team: index % 2 ? "BLACK" : "WHITE",
+  }));
+  const api = route({ data: { game_id: id, request_id: requestId, action: "ASSIGN_UNASSIGNED", assigned_count: 22 } });
+  assert.equal((await api.post({ requestId, assignments: assignments.slice(0, 22) })).status, 200);
+  assert.equal((await api.post({ requestId, assignments })).status, 400);
+  assert.equal(api.calls.length, 1);
 });

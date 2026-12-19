@@ -9,6 +9,68 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'Change city offers Phoenix and Keep Bahrain without saving on open',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = _Cities(
+        cities: const [FieldrushCity.bahrain, FieldrushCity.phoenix],
+      );
+      await _showPicker(tester, repository, currentCityId: 'bahrain');
+      final phoenix = find.byKey(const ValueKey('city-option-phoenix'));
+      final bahrain = find.byKey(const ValueKey('city-option-bahrain'));
+      expect(find.text('Phoenix, Arizona'), findsOneWidget);
+      expect(find.text('Bahrain'), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(
+        tester.getTopLeft(phoenix).dy,
+        lessThan(tester.getTopLeft(bahrain).dy),
+      );
+      expect(
+        find.descendant(
+          of: phoenix,
+          matching: find.byIcon(Icons.check_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Switch to Phoenix'), findsOneWidget);
+      expect(repository.saved, isEmpty);
+      await tester.tap(find.text('Keep Bahrain'));
+      await tester.pumpAndSettle();
+      expect(repository.saved, isEmpty);
+      expect(find.byType(FieldrushModal), findsNothing);
+    },
+  );
+
+  testWidgets('Changing the selection only saves the confirmed city', (
+    tester,
+  ) async {
+    final repository = _Cities(
+      cities: const [FieldrushCity.bahrain, FieldrushCity.phoenix],
+    );
+    FieldrushCity? chosen;
+    await _showPicker(tester, repository, onResult: (city) => chosen = city);
+    expect(find.text('Keep Phoenix'), findsOneWidget);
+    await tester.tap(find.text('Phoenix, Arizona'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('city-confirm')))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Bahrain'));
+    await tester.pumpAndSettle();
+    expect(repository.saved, isEmpty);
+    await tester.tap(find.text('Switch to Bahrain'));
+    await tester.pumpAndSettle();
+    expect(repository.saved, ['bahrain']);
+    expect(chosen?.id, 'bahrain');
+  });
+
+  testWidgets(
     'city sheet scrolls a long active catalog and guards pending saves',
     (tester) async {
       tester.view.physicalSize = const Size(320, 640);
@@ -31,7 +93,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('city-option-phoenix')),
-          matching: find.byIcon(Icons.radio_button_checked),
+          matching: find.byIcon(Icons.check_rounded),
         ),
         findsOneWidget,
       );
@@ -40,11 +102,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(last);
       await tester.pump();
+      expect(repository.saved, isEmpty);
+      final confirm = find.byKey(const ValueKey('city-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pump();
       expect(repository.saved, ['city-13']);
-      expect(tester.widget<ListTile>(last).onTap, isNull);
+      expect(tester.widget<InkWell>(last).onTap, isNull);
       expect(
         tester
-            .widget<IconButton>(find.byKey(const ValueKey('city-picker-close')))
+            .widget<OutlinedButton>(
+              find.byKey(const ValueKey('city-picker-close')),
+            )
             .onPressed,
         isNull,
       );
@@ -55,6 +125,32 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final payment in [true, false]) {
+    testWidgets(
+      'city change blocked by ${payment ? 'payment' : 'booking'} before selection',
+      (tester) async {
+        final repository = _Guarded(payment);
+        await _showPicker(tester, repository);
+        expect(
+          find.text(
+            payment
+                ? 'Wait for your payment to finish'
+                : 'Finish your game first',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text(payment ? 'View payments' : 'View booking'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('city-option-bahrain')), findsNothing);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(repository.saved, isEmpty);
+      },
+    );
+  }
 
   testWidgets(
     'city loading retry shows only available cities and cancellation does not save',
@@ -81,6 +177,7 @@ void main() {
 Future<void> _showPicker(
   WidgetTester tester,
   _Cities repository, {
+  String currentCityId = 'phoenix',
   ValueChanged<FieldrushCity?>? onResult,
 }) async {
   await tester.pumpWidget(
@@ -93,7 +190,7 @@ Future<void> _showPicker(
                 context: context,
                 builder: (_) => FieldrushCityPicker(
                   repository: repository,
-                  currentCityId: 'phoenix',
+                  currentCityId: currentCityId,
                 ),
               );
               onResult?.call(city);
@@ -138,4 +235,13 @@ class _Cities extends Fake implements FieldrushCityRepository {
     saved.add(id);
     return pending?.future ?? cities.singleWhere((city) => city.id == id);
   }
+}
+
+class _Guarded extends _Cities implements CityChangeGuard {
+  _Guarded(this.payment)
+    : super(cities: [FieldrushCity.phoenix, FieldrushCity.bahrain]);
+  final bool payment;
+  @override
+  Future<CityChangeLock?> loadChangeLock() async =>
+      CityChangeLock(payment: payment, gameId: 'test');
 }

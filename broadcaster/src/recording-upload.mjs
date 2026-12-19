@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { trustedUploadUrl } from './desktop-url.mjs';
 
 // Cloudflare requires non-final chunks to be a multiple of 256 KiB, at least
 // 5 MiB. Keep memory bounded even for a multi-hour recording.
 const CHUNK = 8 * 1024 ** 2;
 export async function uploadRecording({ filePath, uploadUrl, expectedSize, expectedMtime,
-  fetcher = fetch, signal, onProgress = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  fetcher = fetch, signal, onProgress = () => {}, wait = ms => delay(ms, undefined, { signal }) }) {
   const url = trustedUploadUrl(uploadUrl);
   const file = await fs.open(filePath, 'r');
   const request = (method, extra = {}) => fetcher(url, {
